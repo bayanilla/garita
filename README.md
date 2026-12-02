@@ -1,0 +1,92 @@
+# Garita
+
+Garita finds outside sources scanning your network, in Zeek `conn.log` and Palo Alto TRAFFIC logs.
+It runs offline on one machine and never contacts anything on the network. It is named after the
+stone sentry boxes on the walls of Old San Juan.
+
+It starts from two Splunk searches an analyst runs by hand and makes them sharper:
+
+| Rule | Fires when | Default |
+|---|---|---|
+| Horizontal | one outside source probes **more than 50** of our hosts | 5-minute window |
+| Vertical | one outside source probes **more than 20** ports on one host | 5-minute window |
+| Admin ports | **5 or more** remote-access ports (22, 23, 445, 3389, 5985 …) on one host | 5-minute window |
+| Service sweep | one port across **20** hosts, or **10** for an admin port | 15-minute window |
+
+Every rule:
+
+* counts **distinct targets among probes**. A probe is a session that failed (Zeek S0, REJ,
+  RSTOS0, SH; a firewall deny or reset; an allow with no packets back) or that hit an open port
+  but got no data back. Retries never inflate a count.
+* uses a **sliding** window (the N seconds before every probe), so a burst that crosses a clock
+  boundary is counted whole.
+* ignores **backscatter**: replies to someone else's spoofed traffic (Zeek SHR, RSTRH, empty OTH).
+
+## Tiers
+
+| Tier | Meaning |
+|---|---|
+| **Alert** | a rule fired, and afterwards one of our hosts sent real data back to that source |
+| **Lead** | a rule fired, nothing reached |
+| **Context** | a known research scanner (Censys, Palo Alto Xpanse, your plain `known_scanners.csv` rows) that got no more than a banner |
+| **Authorized** | your own scanner, listed with an owner, expiry or scope that is still valid |
+
+A labelled source is never hidden. A research scanner that gets more than 10 KB back in one
+session is an Alert, and an authorization that expired, or a scanner probing outside its scope,
+falls back to Lead with a note.
+
+## Run it
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/garita analyze samples/demo_perimeter -o out
+open out/report.html
+```
+
+Give it log files or folders (plain or `.gz`). Add your **public** ranges, or scans of your
+public addresses look like outside-to-outside traffic and are skipped:
+
+```sh
+garita analyze /data/zeek /data/paloalto --internal-net 203.0.113.0/24 -o out
+```
+
+Output in the folder:
+
+* `report.html`: Scanners, Source detail (host × port grid, probe timeline) and Scan then connect. One self-contained file.
+* `scans.json`: everything, including the settings used.
+* `scanners.csv`: one row per flagged source.
+
+## Lists
+
+Put any of these in an input folder (they are read, never parsed as logs):
+
+* `known_scanners.csv` — `address,name,owner,expires,scope`. With an owner, expiry
+  (`2027-01-31`) or scope (space-separated ranges) the row is an authorization.
+* `research_scanners.csv` — `address,name,reference`, added to the bundled Censys and Xpanse ranges.
+* `known_bad.csv` — `address,name,confidence,reference`, added to the bundled list of published
+  attacker addresses (shared with PentAIWatch).
+
+## Settings
+
+Every threshold can be changed in a `garita.json` passed with `-c`. Unknown names stop the run.
+
+```json
+{"internal_nets": ["10.0.0.0/8", "203.0.113.0/24"],
+ "horizontal": {"window_seconds": 300, "more_than_hosts": 50},
+ "vertical": {"more_than_ports": 20, "min_admin_ports": 5},
+ "service_sweep": {"window_seconds": 900, "min_hosts": 20, "min_hosts_admin_port": 10},
+ "escalation": {"days_after": 7, "min_bytes_back": 1, "research_min_bytes_back": 10240}}
+```
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -t .
+python3 scripts/make_demo.py   # rebuilds samples/demo_perimeter
+```
+
+## Not built yet
+
+Slow scans (24 hours, 7 days), distributed scans and campaigns, internal ranges nothing should
+reach, the sequential test that flags a scanner in 4 to 5 probes, ICMP and UDP sweeps, and the
+offline list bundle script.

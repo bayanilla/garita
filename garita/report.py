@@ -1,11 +1,136 @@
-"""report.html: a plain list for now; the full page comes next."""
+"""report.html: one self-contained page (no network loads) with the Scanners, Source detail and
+Scan then connect screens. The results are embedded as JSON and drawn in the browser."""
 from __future__ import annotations
 
-import html
+import json
+import os
+
+_CSS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_style.css"), encoding="utf-8").read()
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Garita report</title><style>__CSS__</style></head><body>
+<div class="bar">
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 30V14l10-8 10 8v16z" fill="#2a2c30" stroke="#45b0c2" stroke-width="1.6"/><path d="M4 15 16 5l12 10" fill="none" stroke="#62c1d1" stroke-width="2"/><rect x="13" y="17" width="6" height="4" rx="1" fill="#45b0c2"/><path d="M16 1v4" stroke="#62c1d1" stroke-width="1.6"/></svg>Garita</div>
+<div class="run" id="run"></div>
+<nav class="tabs" id="tabs"><a href="#scanners">Scanners</a><a href="#source">Source detail</a><a href="#reached">Scan then connect</a></nav>
+</div>
+<main>
+<section class="scr" id="s-scanners">
+<div class="kpis" id="kpis"></div>
+<div class="card" style="margin-top:14px"><h3>Scanning sources per hour <span>· by tier</span></h3><div class="fig" id="f-hours" style="height:170px"></div>
+<div class="legend"><span><i style="background:var(--dim)"></i>Context</span><span><i style="background:var(--green)"></i>Authorized</span><span><i style="background:var(--accent)"></i>Lead</span><span><i style="background:var(--red)"></i>Alert</span></div></div>
+<div class="card" style="margin-top:14px">
+<div class="tools"><input class="search" id="q" placeholder="Filter by address, label, rule, host"><span id="chips"></span></div>
+<div class="scroll"><table><thead><tr><th>Tier</th><th>Source</th><th>Who</th><th>Rules fired</th><th class="n">Peak hosts</th><th class="n">Peak ports / host</th><th class="n">Failed</th><th>Reached</th><th>First seen</th></tr></thead><tbody id="t-src"></tbody></table></div>
+<div class="note" id="t-note"></div></div>
+</section>
+<section class="scr" id="s-source" hidden><div id="detail"></div></section>
+<section class="scr" id="s-reached" hidden>
+<div class="card"><h3>Scan then connect <span>· each alert source in its own lane: probes in teal, sessions that got data back in amber</span></h3><div class="fig" id="f-lanes"></div></div>
+<div class="card" style="margin-top:14px"><h3>Sessions with data after a scan</h3>
+<div class="scroll"><table><thead><tr><th>Source</th><th>Reached</th><th>Service</th><th>Probed first?</th><th class="n">After first probe</th><th class="n">Sessions</th><th class="n">Bytes back</th><th>State</th></tr></thead><tbody id="t-reach"></tbody></table></div></div>
+</section>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+{
+const D=JSON.parse(document.getElementById('data').textContent);
+const C=k=>getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fig=(el,f)=>{const draw=()=>{const W=el.clientWidth,H=el.clientHeight;if(!W)return;el.innerHTML=`<svg viewBox="0 0 ${W} ${H}">${f(W,H)}</svg>`};new ResizeObserver(draw).observe(el);return draw};
+const TN={alert:"Alert",lead:"Lead",context:"Context",authorized:"Authorized"},TC={alert:"t-alert",lead:"t-lead",context:"t-ctx",authorized:"t-auth"};
+const RN={horizontal:"Horizontal",vertical:"Vertical",admin_ports:"Admin ports",service_sweep:"Service sweep"};
+const bytes=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':n>=1e3?(n/1e3).toFixed(1)+' KB':n+' B';
+const when=s=>s?s.replace('T',' ').replace(/\\.\\d+/,'').replace('Z',''):'';
+const ipkey=ip=>ip.includes(':')?ip:ip.split('.').map(x=>x.padStart(3,'0')).join('.');
+const who=s=>s.labels.length?s.labels.map(l=>`<b>${esc(l.name)}</b>${l.kind==='known_bad'?' · known bad':l.kind==='research'?' · research':l.kind==='authorized'?' · authorized'+(l.owner?' · owner '+esc(l.owner):'')+(l.expires?' · until '+esc(l.expires):''):''}`).join('; '):'not on any list';
+const ruleTxt=r=>`${RN[r.rule]||r.rule}${r.rule==='service_sweep'?' '+esc(r.detail):''}`;
+document.getElementById('run').textContent=`${D.inputs.sessions.toLocaleString()} sessions · ${D.inputs.files.length} file(s) · ${when(D.span.first)} to ${when(D.span.last)} UTC · ${D.probing_sources.toLocaleString()} outside sources probed`;
+const K=[['alert','Alerts: scanned, then reached something'],['lead','Leads: a scan rule fired'],['context','Context: known research scanners'],['authorized','Authorized: your own scanners']];
+document.getElementById('kpis').innerHTML=K.map(([k,t])=>`<div class="kpi ${k==='context'?'ctx':k==='authorized'?'auth':k}"><b>${D.counts[k].toLocaleString()}</b><span>${t}</span></div>`).join('');
+document.getElementById('kpis').style.gridTemplateColumns='repeat(auto-fit,minmax(12em,1fr))';
+
+const on={alert:true,lead:true,context:false,authorized:false};
+const chips=document.getElementById('chips');
+const drawChips=()=>{chips.innerHTML=Object.keys(on).map(k=>`<span class="chip ${on[k]?'on':''}" data-k="${k}">${TN[k]} ${D.counts[k]}</span>`).join(' ')};
+chips.addEventListener('click',e=>{const k=e.target.dataset.k;if(k){on[k]=!on[k];drawChips();table()}});
+const q=document.getElementById('q');q.addEventListener('input',()=>table());
+const table=()=>{const f=q.value.trim().toLowerCase();
+const rows=D.sources.filter(s=>on[s.tier]&&(!f||JSON.stringify([s.source,s.labels,s.rules.map(r=>r.rule+' '+(r.detail||'')),s.reached.map(h=>h.host)]).toLowerCase().includes(f)));
+const shown=rows.slice(0,500);
+document.getElementById('t-src').innerHTML=shown.map(s=>{const hb=s.reached.reduce((a,h)=>a+h.bytes_back,0);
+return `<tr data-ip="${esc(s.source)}"><td><span class="tier ${TC[s.tier]}">${TN[s.tier]}</span></td><td class="mono">${esc(s.source)}</td><td class="lab">${who(s)}</td><td>${s.rules.map(r=>`<span class="rule">${ruleTxt(r)}</span>`).join('')}</td><td class="n">${s.peak_hosts||''}</td><td class="n">${s.peak_ports||''}</td><td class="n">${s.failed_pct}%</td><td class="${s.reached.length&&s.tier==='alert'?'reach':'lab'}">${s.reached.length?`${s.reached.length} host:port, ${bytes(hb)}`:'nothing'}</td><td class="mono">${when(s.first_seen)}</td></tr>`}).join('')||`<tr><td colspan="9" class="lab">No sources match. ${D.sources.length?'Turn on more tiers above.':'No scan rule fired on these logs.'}</td></tr>`;
+document.getElementById('t-note').textContent=`${shown.length} of ${D.sources.length} flagged sources shown. Sorted by tier, then by peak. Click a row for its detail.`};
+document.getElementById('t-src').addEventListener('click',e=>{const tr=e.target.closest('tr');if(tr&&tr.dataset.ip){sel=tr.dataset.ip;location.hash='#source'}});
+
+const hours=(()=>{const hs=D.hours.map(h=>Date.parse(h.hour));if(!hs.length)return [];const a=Math.min(...hs),b=Math.max(...hs),out=[];for(let x=a;x<=b&&out.length<24*45;x+=3600e3)out.push(new Date(x).toISOString().replace('.000Z','Z'));return out})();
+const hkey=s=>new Date(Date.parse(s)).toISOString().replace('.000Z','Z');
+fig(document.getElementById('f-hours'),(W,H)=>{if(!hours.length)return `<text x="10" y="20">No scanning sources.</text>`;
+const by={};hours.forEach(h=>by[h]={});D.hours.forEach(h=>{(by[hkey(h.hour)]=by[hkey(h.hour)]||{})[h.tier]=h.sources});
+const tot=hours.map(h=>Object.values(by[h]).reduce((a,b)=>a+b,0)),max=Math.max(...tot,1);
+const ml=36,mb=20,mt=8,bw=(W-ml-6)/hours.length;let o='';
+for(const t of [0,Math.ceil(max/2),max]){const y=H-mb-(t/max)*(H-mb-mt);o+=`<line x1="${ml}" x2="${W}" y1="${y}" y2="${y}" stroke="${C('--line')}"/><text x="${ml-6}" y="${y+4}" text-anchor="end">${t}</text>`}
+const col={context:C('--dim'),authorized:C('--green'),lead:C('--accent'),alert:C('--red')};
+const every=Math.ceil(hours.length/(W/70));
+hours.forEach((h,i)=>{let y=H-mb;for(const k of ['context','authorized','lead','alert']){const v=(by[h][k]||0)/max*(H-mb-mt);if(!v)continue;y-=v;o+=`<rect x="${ml+i*bw+Math.min(2,bw*.1)}" y="${y}" width="${Math.max(1,bw-Math.min(4,bw*.2))}" height="${v}" fill="${col[k]}"><title>${esc(when(h))} ${TN[k]}: ${by[h][k]}</title></rect>`}
+if(i%every===0)o+=`<text x="${ml+i*bw}" y="${H-4}">${esc(h.slice(5,13).replace('T',' '))}h</text>`});return o});
+
+let sel=(D.sources[0]||{}).source;
+const detail=()=>{const box=document.getElementById('detail');const s=D.sources.find(x=>x.source===sel);
+if(!s){box.innerHTML='<div class="card">No flagged source. Pick one on the Scanners tab.</div>';return}
+const hb=s.reached.reduce((a,h)=>a+h.bytes_back,0);
+const why=s.tier==='alert'?`<div class="why"><b>Why it is an alert:</b> after it started probing, ${s.reached.length} host:port pair(s) sent data back to it, ${bytes(hb)} in all. First: ${esc(s.reached[0].host)} ${esc(s.reached[0].service)}, ${s.reached[0].minutes_after_first_probe} minutes after its first probe${s.reached[0].probed_first?', a host it had probed before':''}.</div>`:s.notes.length?`<div class="why">${s.notes.map(esc).join('<br>')}</div>`:'';
+const R=s.rules.map(r=>`<dt>${RN[r.rule]}</dt><dd>${r.peak} ${r.rule==='horizontal'||r.rule==='service_sweep'?'hosts':'ports'} in ${r.window_seconds/60} min${r.detail?' · '+esc(r.detail):''}, ending ${esc(when(r.window_end))}</dd>`).join('');
+box.innerHTML=`<div class="hdr"><span class="tier ${TC[s.tier]}">${TN[s.tier]}</span><h2>${esc(s.source)}</h2><span class="lab">${who(s)}</span>${s.rules.map(r=>`<span class="rule">${ruleTxt(r)}</span>`).join('')}</div>${why}
+<div class="two"><div class="card"><h3>What it touched <span id="g-t"></span></h3><div class="fig" id="f-grid" style="height:340px"></div>
+<div class="legend"><span><i style="background:#2d4f56"></i>Probe failed (S0, REJ, deny)</span><span><i style="background:var(--accent)"></i>Open port, no data</span><span><i style="background:var(--amber)"></i>Session with data</span></div></div>
+<div class="card"><h3>Facts</h3><dl class="facts"><dt>First seen</dt><dd class="mono">${esc(when(s.first_seen))}</dd><dt>Last seen</dt><dd class="mono">${esc(when(s.last_seen))}</dd>
+<dt>Probes</dt><dd>${s.probes.toLocaleString()} to ${s.hosts} hosts, ${s.ports} ports</dd><dt>Outcomes</dt><dd>${s.outcomes.failed.toLocaleString()} failed · ${s.outcomes.empty.toLocaleString()} open, no data · ${s.outcomes.answered.toLocaleString()} answered</dd>
+${R}<dt>Reached</dt><dd class="${s.reached.length?'reach':''}">${s.reached.length?`${s.reached.length} host:port, ${bytes(hb)} back`:'nothing'}</dd><dt>Seen by</dt><dd>${esc(s.sensors.join(', '))}</dd></dl></div></div>
+<div class="card" style="margin-top:14px"><h3>Probe timeline <span id="tl-t"></span></h3><div class="fig" id="f-time" style="height:210px"></div></div>`;
+const H0=[...new Set(s.cells.map(c=>c[0]))].sort((a,b)=>ipkey(a)<ipkey(b)?-1:1),S0=[...new Set(s.cells.map(c=>c[1]))].sort((a,b)=>(+a.split('/')[1])-(+b.split('/')[1]));
+const flip=S0.length>H0.length;const hosts=(flip?S0:H0).slice(0,512),svcs=(flip?H0:S0).slice(0,48);
+const gridTitle=flip?'ports across, our hosts down':'our hosts across, ports down';
+document.getElementById('g-t').textContent='· '+gridTitle+(H0.length>(flip?48:512)||S0.length>(flip?512:48)?' (largest part shown)':'');
+const hi=new Map(hosts.map((h,i)=>[h,i])),pi=new Map(svcs.map((p,i)=>[p,i]));
+const cc={failed:'#2d4f56',empty:C('--accent'),answered:C('--amber')};
+fig(document.getElementById('f-grid'),(W,H)=>{const ml=flip?110:70,mt=6,mb=20,cw=(W-ml-4)/Math.max(hosts.length,1),ch=(H-mt-mb)/Math.max(svcs.length,1);let o='';
+for(let h=0;h<hosts.length;h++)for(let p=0;p<svcs.length;p++)o+=`<rect x="${ml+h*cw+.5}" y="${mt+p*ch+.5}" width="${Math.max(.5,cw-1)}" height="${Math.max(.5,ch-1)}" fill="${C('--cell')}"/>`;
+s.cells.forEach(([h0,p0,oc])=>{const h=flip?p0:h0,p=flip?h0:p0;if(!hi.has(h)||!pi.has(p))return;o+=`<rect x="${ml+hi.get(h)*cw+.5}" y="${mt+pi.get(p)*ch+.5}" width="${Math.max(.5,cw-1)}" height="${Math.max(.5,ch-1)}" rx="1" fill="${cc[oc]}"><title>${esc(h)} ${esc(p)}: ${oc}</title></rect>`});
+const ps=Math.ceil(svcs.length/((H-mt-mb)/14));svcs.forEach((p,i)=>{if(i%ps===0)o+=`<text x="${ml-6}" y="${mt+i*ch+ch/2+4}" text-anchor="end" class="mono">${esc(p)}</text>`});
+const hs=Math.ceil(hosts.length/(W/(flip?60:110)));hosts.forEach((h,i)=>{if(i%hs===0)o+=`<text x="${ml+i*cw}" y="${H-4}" class="mono">${esc(h)}</text>`});return o});
+document.getElementById('tl-t').textContent=`· each dot is a probe, ${flip?'port':'host'} by time; shaded: the window where each rule peaked`;
+const tl=s.timeline.map(([t,d,p])=>[Date.parse(t),d,p]);const t0=Math.min(...tl.map(x=>x[0]),...s.reached.map(h=>Date.parse(h.first))),t1=Math.max(...tl.map(x=>x[0]),...s.reached.map(h=>Date.parse(h.first)),t0+60000);
+const yi=flip?2:1;const allh=[...new Set(tl.map(x=>x[yi]))].sort((a,b)=>flip?(+a.split('/')[1])-(+b.split('/')[1]):(ipkey(a)<ipkey(b)?-1:1)),yh=new Map(allh.map((h,i)=>[h,i]));
+fig(document.getElementById('f-time'),(W,H)=>{const ml=10,mb=22,mt=8;const X=t=>ml+(t-t0)/(t1-t0)*(W-ml-10);const Y=h=>allh.length<2?(H-mb+mt)/2:mt+3+(yh.get(h)/(allh.length-1))*(H-mb-mt-6);let o='';
+s.rules.forEach(r=>{const e=Date.parse(r.window_end),b=e-r.window_seconds*1000;o+=`<rect x="${X(Math.max(b,t0))}" y="${mt}" width="${Math.max(3,X(e)-X(Math.max(b,t0)))}" height="${H-mb-mt}" fill="#3a1c1b" opacity=".7"><title>${RN[r.rule]} peak</title></rect>`});
+tl.forEach(r=>o+=`<circle cx="${X(r[0])}" cy="${Y(r[yi])}" r="1.8" fill="${C('--accent')}"/>`);
+s.reached.forEach(h=>{const t=Date.parse(h.first);o+=`<rect x="${X(t)-1.5}" y="${mt}" width="3" height="${H-mb-mt}" fill="${C('--amber')}"><title>${esc(h.host)} ${esc(h.service)} ${bytes(h.bytes_back)}</title></rect>`});
+o+=`<text x="${ml}" y="${H-5}">${esc(when(new Date(t0).toISOString()))}</text><text x="${W-10}" y="${H-5}" text-anchor="end">${esc(when(new Date(t1).toISOString()))}</text>`;return o})};
+
+const alerts=D.sources.filter(s=>s.tier==='alert');
+const lanes=document.getElementById('f-lanes');lanes.style.height=Math.max(120,alerts.length*70+40)+'px';
+fig(lanes,(W,H)=>{if(!alerts.length)return `<text x="10" y="24">No source scanned and then got data back.</text>`;
+const all=alerts.flatMap(s=>[...s.timeline.map(x=>Date.parse(x[0])),...s.reached.map(h=>Date.parse(h.first))]);const t0=Math.min(...all),t1=Math.max(...all,t0+60000);
+const ml=W<600?110:150,mt=10,mb=24,lh=(H-mt-mb)/alerts.length;const X=t=>ml+(t-t0)/(t1-t0)*(W-ml-14);let o='';
+alerts.forEach((s,i)=>{const cy=mt+i*lh+lh/2;o+=`<line x1="${ml}" x2="${W-14}" y1="${cy}" y2="${cy}" stroke="${C('--line2')}"/><text class="lbl mono" x="8" y="${cy+4}">${esc(s.source)}</text>`;
+s.timeline.forEach(([t])=>o+=`<rect x="${X(Date.parse(t))-1}" y="${cy-12}" width="2" height="24" fill="${C('--accent')}" opacity=".6"/>`);
+s.reached.forEach((h,j)=>{const x=X(Date.parse(h.first));o+=`<circle cx="${x}" cy="${cy}" r="6" fill="${C('--amber')}" stroke="${C('--panel')}" stroke-width="2"><title>${esc(h.host)} ${esc(h.service)}: ${bytes(h.bytes_back)}</title></circle>`;if(j===0)o+=`<text class="lbl" x="${x>W*.6?x-10:x+10}" text-anchor="${x>W*.6?'end':'start'}" y="${cy-12}" style="fill:${C('--amber')}">${esc(h.host)} ${esc(h.service)}, ${h.minutes_after_first_probe} min after first probe</text>`})});
+o+=`<text x="${ml}" y="${H-6}">${esc(when(new Date(t0).toISOString()))}</text><text x="${W-14}" y="${H-6}" text-anchor="end">${esc(when(new Date(t1).toISOString()))}</text>`;return o});
+document.getElementById('t-reach').innerHTML=alerts.flatMap(s=>s.reached.map(h=>`<tr><td class="mono">${esc(s.source)}</td><td class="mono">${esc(h.host)}</td><td>${esc(h.service)}</td><td>${h.probed_first?'yes':'no'}</td><td class="n">${h.minutes_after_first_probe} min</td><td class="n">${h.sessions}</td><td class="n reach">${bytes(h.bytes_back)}</td><td class="lab">${esc(h.state||'')}</td></tr>`)).join('')||'<tr><td colspan="8" class="lab">None.</td></tr>';
+
+drawChips();table();
+const show=()=>{const id=(location.hash||'#scanners').slice(1);const ok=['scanners','source','reached'].includes(id)?id:'scanners';
+document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=='s-'+ok);document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+ok));if(ok==='source')detail()};
+window.addEventListener('hashchange',show);show();
+}
+</script></body></html>"""
 
 
 def write(result: dict, path: str) -> None:
-    rows = "".join(f"<tr><td>{html.escape(s['tier'])}</td><td>{html.escape(s['source'])}</td>"
-                   f"<td>{html.escape(' '.join(r['rule'] for r in s['rules']))}</td></tr>" for s in result["sources"])
+    data = json.dumps(result, default=str).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    html = PAGE.replace("__CSS__", _CSS).replace("__DATA__", data)
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(f"<!doctype html><meta charset=utf-8><title>Garita</title><table>{rows}</table>")
+        fh.write(html)

@@ -1,0 +1,2 @@
+address,name,owner,expires,scope
+198.51.100.200,Quarterly vulnerability scan,SOC,2027-01-31,10.20.0.0/16
