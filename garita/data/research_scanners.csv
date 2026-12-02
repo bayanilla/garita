@@ -1,0 +1,24 @@
+# Internet research and attack-surface scanners, from each company's own published opt-out page.
+# Checked 2026-12-02. These ranges change: Censys scanned from unpublished ranges in March 2026.
+# Add more in your own research_scanners.csv (same columns) in an input folder.
+# Censys: https://docs.censys.com/docs/opt-out-of-data-collection
+# Palo Alto Cortex Xpanse: https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+address,name,reference
+162.142.125.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+167.94.138.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+167.94.145.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+167.94.146.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+167.248.133.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+199.45.154.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+199.45.155.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+206.168.34.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+206.168.35.0/24,Censys,https://docs.censys.com/docs/opt-out-of-data-collection
+35.203.210.0/23,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+144.86.173.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+147.185.132.0/23,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+162.216.149.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+162.216.150.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+172.105.147.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+198.235.24.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+205.210.31.0/24,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
+216.25.88.0/21,Palo Alto Cortex Xpanse,https://cortex-docs.paloaltonetworks.com/cortex-xpanse/reference/scanning-activity
