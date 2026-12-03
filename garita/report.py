@@ -14,7 +14,7 @@ PAGE = """<!doctype html><html lang="en" data-theme="graphite"><head><meta chars
 <div class="bar">
 <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 30V14l10-8 10 8v16z" fill="#2a2c30" stroke="#45b0c2" stroke-width="1.6"/><path d="M4 15 16 5l12 10" fill="none" stroke="#62c1d1" stroke-width="2"/><rect x="13" y="17" width="6" height="4" rx="1" fill="#45b0c2"/><path d="M16 1v4" stroke="#62c1d1" stroke-width="1.6"/></svg>Garita</div>
 <div class="run" id="run"></div>
-<nav class="tabs" id="tabs"><a href="#scanners">Scanners</a><a href="#source">Source detail</a><a href="#reached">Scan then connect</a></nav>
+<nav class="tabs" id="tabs"><a href="#scanners">Scanners</a><a href="#source">Source detail</a><a href="#reached">Scan then connect</a><a href="#detections">Detections</a></nav>
 <div class="acts">
 <details class="menu" id="ipmenu"><summary class="btn">Export IPs ▾</summary><div class="menu-list">
 <button data-ips="alert">Alert IPs <span id="n-alert"></span></button>
@@ -41,6 +41,14 @@ PAGE = """<!doctype html><html lang="en" data-theme="graphite"><head><meta chars
 <div class="card"><h3>Scan then connect <span>· each alert source in its own lane: probes in teal, sessions that got data back in amber</span></h3><div class="fig" id="f-lanes"></div></div>
 <div class="card" style="margin-top:14px"><h3>Sessions with data after a scan</h3>
 <div class="scroll"><table><thead><tr><th>Source</th><th>Reached</th><th>Service</th><th>Probed first?</th><th class="n">After first probe</th><th class="n">Sessions</th><th class="n">Bytes back</th><th>State</th></tr></thead><tbody id="t-reach"></tbody></table></div></div>
+</section>
+<section class="scr" id="s-detections" hidden>
+<div class="card"><h3>Detection rules for your SIEM <span>· written from this traffic</span></h3>
+<p class="lead" id="d-lead"></p>
+<div class="tools"><span class="lab">Platform</span><span id="d-plat"></span><span class="lab" id="d-senl">Log type</span><span id="d-sens"></span><button class="btn" id="d-all">Download all for this platform</button></div>
+<div class="facts2" id="d-facts"></div>
+<ul class="caveats" id="d-cav"></ul></div>
+<div id="d-rules"></div>
 </section>
 </main>
 <script id="data" type="application/json">__DATA__</script>
@@ -151,8 +159,37 @@ document.addEventListener('click',e=>{if(menu.open&&!menu.contains(e.target))men
 // Served by the Garita start page: offer a fresh analysis and a download of this file.
 if(/^https?:$/.test(location.protocol)&&location.pathname.startsWith('/runs/')){
 const dl=document.getElementById('dl');dl.href=location.pathname+'?download=1';dl.hidden=false;document.getElementById('new').hidden=false}
-const show=()=>{const id=(location.hash||'#scanners').slice(1);const ok=['scanners','source','reached'].includes(id)?id:'scanners';
-document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=='s-'+ok);document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+ok));if(ok==='source')detail()};
+// Detections: queries for a SIEM, with the threshold picked from how often each rule would have fired here.
+const DT=D.detections;let dP=DT?DT.platforms[0].id:'',dS=DT&&DT.sensors.length?DT.sensors[0].id:'';const dN={};
+const NL=String.fromCharCode(10);
+const qText=(rule)=>{const q=((rule.queries[dP]||{})[dS])||'';const t=DT.tuning[rule.id];return t?q.split(DT.token).join(String(dN[rule.id]??t.default)):q};
+const copy=async(text,btn)=>{let ok=false;try{await navigator.clipboard.writeText(text);ok=true}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{ok=document.execCommand('copy')}catch(e2){}ta.remove()}
+const old=btn.textContent;btn.textContent=ok?'Copied':'Select the text and copy';setTimeout(()=>btn.textContent=old,1400)};
+const drawDet=()=>{if(!DT){document.getElementById('d-rules').innerHTML='<div class="card">This report was made before detection rules were added. Analyze the logs again.</div>';return}
+const P=DT.platforms.find(p=>p.id===dP);
+document.getElementById('d-plat').innerHTML=DT.platforms.map(p=>`<span class="chip ${p.id===dP?'on':''}" data-p="${p.id}" tabindex="0">${esc(p.name)}</span>`).join(' ');
+document.getElementById('d-sens').innerHTML=DT.sensors.map(x=>`<span class="chip ${x.id===dS?'on':''}" data-s="${x.id}" tabindex="0">${esc(x.name)}</span>`).join(' ');
+document.getElementById('d-senl').hidden=document.getElementById('d-sens').hidden=DT.sensors.length<2;
+document.getElementById('d-lead').textContent=`The same rules as this report, written as queries you can schedule. Thresholds come from ${DT.tuning.days} day(s) of your traffic: pick a row in a table to change the number in the query.`;
+document.getElementById('d-facts').innerHTML=`<div><b>Your network in the queries</b><span class="mono">${DT.internal.map(esc).join(', ')}</span></div><div><b>Listed scanners left out</b><span>${DT.excluded.length?DT.excluded.map(e=>`<span class="mono">${esc(e.range)}</span> ${esc(e.name)}`).join(' · '):'none seen in this traffic'}</span></div><div><b>Field names</b><span>${esc(((DT.notes[dP]||{})[dS])||'')}</span></div>`;
+document.getElementById('d-cav').innerHTML=DT.caveats.map(c=>`<li>${esc(c)}</li>`).join('');
+document.getElementById('d-rules').innerHTML=DT.rules.map(rule=>{const q=qText(rule);const t=DT.tuning[rule.id];
+if(!q)return `<div class="card det"><h3>${esc(rule.title)}</h3><p class="lab">${esc(rule.what)}</p><p class="lab">${esc(P.name)} cannot express this rule. Use one of the other platforms.</p></div>`;
+const cur=t?(dN[rule.id]??t.default):null;
+const tune=t?`<div class="tune"><table><thead><tr><th>${t.at_least?'At least':'More than'}</th><th class="n">Unlisted sources</th><th class="n">Alerts</th><th class="n">Per day</th><th class="n">Listed, left out</th></tr></thead><tbody>${t.rows.map(x=>`<tr data-r="${rule.id}" data-n="${x.threshold}" class="${x.threshold===cur?'sel':''}"><td>${x.threshold} ${t.unit} in ${t.window_seconds/60} min${x.threshold===t.default?' <span class="lab">(report setting)</span>':''}</td><td class="n">${x.sources}</td><td class="n">${x.alerts}</td><td class="n">${x.per_day}</td><td class="n">${x.listed}</td></tr>`).join('')}</tbody></table><div class="note">How often this query would have fired on your ${DT.tuning.days} day(s) of logs. An alert is one source on one day.</div></div>`:'<div class="note">Uses the horizontal and vertical numbers from the report settings.</div>';
+return `<div class="card det"><div class="dh"><h3>${esc(rule.title)} <span>· ${rule.attack.map(esc).join(', ')}</span></h3><span><button class="btn" data-copy="${rule.id}">Copy</button> <button class="btn" data-save="${rule.id}">Download</button></span></div><p class="lab">${esc(rule.what)}</p>${tune}<pre class="code" id="q-${rule.id}"></pre></div>`}).join('');
+DT.rules.forEach(rule=>{const el=document.getElementById('q-'+rule.id);if(el)el.textContent=qText(rule)})};
+const dsec=document.getElementById('s-detections');
+const dpick=e=>{const c=e.target.closest('[data-p],[data-s]');if(c){if(c.dataset.p)dP=c.dataset.p;else dS=c.dataset.s;drawDet();return}
+const tr=e.target.closest('tr[data-r]');if(tr){dN[tr.dataset.r]=+tr.dataset.n;drawDet();return}
+const b=e.target.closest('button');if(!b)return;const P=DT.platforms.find(p=>p.id===dP);
+if(b.dataset.copy)copy(qText(DT.rules.find(x=>x.id===b.dataset.copy)),b);
+if(b.dataset.save)save(`garita-${dS}-${b.dataset.save}.${P.ext}`,qText(DT.rules.find(x=>x.id===b.dataset.save))+NL,'text/plain');
+if(b.id==='d-all'){const sep=P.ext==='yml'?NL+'---'+NL:NL+NL;const mark=P.ext==='spl'?'```':P.ext==='yml'?'# ':'// ';const endm=P.ext==='spl'?'```':'';
+save(`garita-${dS}-detections.${P.ext==='yml'?'yml':P.ext==='spl'?'spl.txt':P.ext}`,DT.rules.filter(x=>qText(x)).map(x=>(P.ext==='spl'?'':mark+x.title+NL)+qText(x)+(P.ext==='spl'?NL+mark+x.title+endm:'')).join(sep)+NL,'text/plain')}};
+dsec.addEventListener('click',dpick);dsec.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('chip'))dpick(e)});
+const show=()=>{const id=(location.hash||'#scanners').slice(1);const ok=['scanners','source','reached','detections'].includes(id)?id:'scanners';
+document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=='s-'+ok);document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+ok));if(ok==='source')detail();if(ok==='detections')drawDet()};
 window.addEventListener('hashchange',show);show();
 }
 </script></body></html>"""

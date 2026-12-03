@@ -60,6 +60,7 @@ def read(path: str, stats: dict, opt):
                         for n in names:
                             if canon(n) in heads:
                                 index[key] = heads[canon(n)]
+                                stats.setdefault("fields", {})[key] = cells[heads[canon(n)]].strip()
                                 break
                     continue
             if index:
