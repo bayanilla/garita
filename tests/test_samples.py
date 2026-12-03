@@ -30,3 +30,23 @@ class Samples(unittest.TestCase):
 
     def test_large(self):
         self.check("large")
+
+
+class TimeZone(unittest.TestCase):
+    def test_times_are_utc_whatever_the_computer_clock_zone(self):
+        import time
+        if not hasattr(time, "tzset"):
+            self.skipTest("cannot change the time zone on this system")
+        old = os.environ.get("TZ")
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        try:
+            with tempfile.TemporaryDirectory() as out:
+                result = cli.analyze([os.path.join(ROOT, "small")], out, quiet=True)
+        finally:
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
+        self.assertTrue(result["span"]["first"].startswith("2026-11-30T00:01:26"), result["span"])
