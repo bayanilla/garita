@@ -1,5 +1,6 @@
-__pycache__/
 *.egg-info/
 .venv/
-garita_out/
+__pycache__/
 build/
+garita_out/
+wheels/
