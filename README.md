@@ -35,12 +35,35 @@ A labelled source is never hidden. A research scanner that gets more than 10 KB 
 session is an Alert, and an authorization that expired, or a scanner probing outside its scope,
 falls back to Lead with a note.
 
-## Run it
+## Start it
+
+You need Python 3.9 or newer ([python.org](https://www.python.org/downloads/)). Nothing else:
+the first start makes its own environment in `.venv` and installs DuckDB there.
+
+| Where | How |
+|---|---|
+| Mac | double-click **Start Garita.command**, or `python3 start_garita.py` |
+| Windows | double-click **Start Garita.bat**, or `py start_garita.py` |
+| VS Code (Mac or Windows) | open the folder, press **Ctrl+Shift+B** (Cmd+Shift+B on a Mac): task "Start Garita" |
+| Linux | `python3 start_garita.py` |
+
+The start page opens in your browser at `http://127.0.0.1:8795/` (the next free port if that one
+is busy). Pick a folder of logs (Browse opens the Mac or Windows folder picker), add your public
+ranges, press **Analyze**, and the report opens when it is done. Reports are kept in
+`~/Garita-runs` (set `GARITA_RUNS` to change it) and listed on the start page.
+
+**No internet on the analysis machine?** On a connected machine of the same kind run
+`pip download -r requirements.txt -d wheels`, copy the `wheels` folder next to `start_garita.py`,
+and the first start installs from it.
+
+The page answers only on 127.0.0.1, refuses other host names and needs the token written into
+the page for every action.
+
+## Command line
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/garita analyze samples/demo_perimeter -o out
-open out/report.html
 ```
 
 Give it log files or folders (plain or `.gz`). Add your **public** ranges, or scans of your
@@ -84,6 +107,8 @@ Every threshold can be changed in a `garita.json` passed with `-c`. Unknown name
 python3 -m unittest discover -s tests -t .
 python3 scripts/make_demo.py   # rebuilds samples/demo_perimeter
 ```
+
+GitHub runs the tests on Windows, Mac and Linux, with Python 3.9 and 3.13, for every pull request.
 
 ## Not built yet
 

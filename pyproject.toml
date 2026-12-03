@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Finds outside sources scanning your network in Zeek and Palo Alto logs, offline."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 # 1.3.0 silently drops rows from time-range joins (found in PentAIWatch); 2.0.1 is what CI uses.
 dependencies = ["duckdb>=1.4,!=1.3.0"]
 
@@ -22,7 +22,7 @@ packages = ["garita", "garita.parsers"]
 garita = ["data/*.csv", "report_style.css"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py39"
 line-length = 125
 
 [tool.ruff.lint]

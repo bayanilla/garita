@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Start Garita (start page)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/start_garita.py",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Garita: analyze the demo day",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "garita",
+      "args": ["analyze", "samples/demo_perimeter", "-o", "garita_out"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
