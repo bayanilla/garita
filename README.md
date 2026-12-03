@@ -1,6 +1,7 @@
 # Garita
 
-Garita finds outside sources scanning your network, in Zeek `conn.log` and Palo Alto TRAFFIC logs.
+Garita finds outside sources scanning your network, in Zeek `conn.log`, Palo Alto TRAFFIC logs,
+AWS VPC flow logs and Azure flow logs.
 It runs offline on one machine and never contacts anything on the network. It is named after the
 stone sentry boxes on the walls of Old San Juan.
 
@@ -58,6 +59,44 @@ self-contained `report.html`, and **Export IPs** saves the alert IPs, the alert 
 IPs in the table as you filtered it, one per line (`.txt`, ready for a block list), or the table as
 CSV with tier, rules and what each source reached. Export works in a saved copy of the report too.
 
+## Detection rules for your SIEM
+
+Garita looks back at a folder of logs; a SIEM watches all the time. The **Detections** tab turns
+the same rules into queries you can schedule, written from the traffic it just read:
+
+| Platform | Rules |
+|---|---|
+| Splunk (SPL), Elastic (ES\|QL), Microsoft Sentinel (KQL) | horizontal, vertical, admin ports, service sweep, scan then connect |
+| Sigma (correlation rules) | horizontal, vertical, admin ports, service sweep |
+
+- **Thresholds from your data.** Each rule has a table of how often it would have fired on these
+  logs at several thresholds. Pick a row and the number in the query changes.
+- **Your field names.** Zeek queries use the names in your files (`id.orig_h` or `id_orig_h`).
+  Palo Alto queries use each platform's usual names, because a SIEM does not keep the export's
+  column titles; the tab says which to check. AWS and Azure queries use each platform's usual
+  names too (Splunk Add-on for AWS, Elastic integrations, `AWSVPCFlow`, `NTANetAnalytics`). The
+  Azure names are the least certain: check each one.
+- **Your network and your scanners.** Only the internal ranges that received traffic, and the
+  research and authorized scanners that really showed up (expired authorizations are not excluded).
+
+The same queries are written to `detections/<platform>/` next to the report, with the report's
+thresholds. They were **not run against a live SIEM**: test each one before you schedule it. SIEM
+queries count in fixed, overlapping blocks of time, so counts can differ slightly from the report.
+
+## Cloud flow logs
+
+- **AWS VPC flow logs**: the text files AWS delivers to S3, or CloudWatch exports (plain lines,
+  CSV, or JSON with a `message`). The default format and custom formats with a header line both
+  work. AWS writes one record per direction, so Garita joins the two into one session. With
+  `tcp-flags` in a custom format it knows who opened the session; without it, it takes the side
+  with the higher port as the client.
+- **Azure flow logs**: the `PT1H.json` files Network Watcher writes, for NSG flow logs (versions 1
+  and 2) and virtual network flow logs. Give it the top folder. Version 1 has no byte counts, so
+  only denied flows count as probes there.
+
+A flow log has no connection state, so "failed" means rejected or denied, or a TCP session with
+no reply. Give `--internal-net` your VPC or virtual network range.
+
 ## Sample data
 
 Three made-up sets, each with an `EXPECTED.md` answer key. The start page has a button for each.
@@ -66,6 +105,8 @@ Three made-up sets, each with an `EXPECTED.md` answer key. The start page has a 
 |---|---|---|---|
 | `samples/small` | 1 day, Zeek `conn.log` | 0.3 MB | 1 alert, 1 lead, 1 context, 1 authorized |
 | `samples/medium` | 2 days, Palo Alto traffic CSV | 2.3 MB | 2 alerts, 3 leads, 2 context, 1 authorized |
+| `samples/aws_vpc` | 1 day, AWS VPC flow logs | 0.4 MB | 1 alert, 2 leads, 1 context, 1 authorized |
+| `samples/azure_flow` | 1 day, Azure virtual network flow logs | 0.3 MB | 1 alert, 2 leads, 1 context, 1 authorized |
 | `samples/large` | 7 days, Zeek, one folder per day, two networks | 8.1 MB | 5 alerts, 7 leads, 2 context, 1 authorized |
 
 The large set also plants a slow scan, a distributed scan and backscatter that Garita does not flag

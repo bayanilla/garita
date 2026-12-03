@@ -141,7 +141,8 @@ def _sample(name: str) -> str:
 
 
 SAMPLES = [("small", "Small", "1 day, Zeek, 0.3 MB"), ("medium", "Medium", "2 days, Palo Alto, 2 MB"),
-           ("large", "Large", "7 days, Zeek, 8 MB")]
+           ("large", "Large", "7 days, Zeek, 8 MB"), ("aws_vpc", "AWS VPC", "1 day of flow logs"),
+           ("azure_flow", "Azure", "1 day of flow logs")]
 
 
 def _samples_html() -> str:

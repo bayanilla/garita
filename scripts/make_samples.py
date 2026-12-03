@@ -1,9 +1,11 @@
-"""Writes samples/small, samples/medium and samples/large: made-up perimeter traffic of three
+"""Writes samples/small, medium, large, aws_vpc and azure_flow: made-up perimeter traffic of three
 sizes, each with an EXPECTED.md answer key of what Garita should flag.
 
     small   1 day,  Zeek conn.log (TSV),          about 0.2 MB
     medium  2 days, Palo Alto traffic log (CSV),  about 2 MB
-    large   7 days, Zeek conn.log, one per day,   about 9 MB
+    large   7 days, Zeek conn.log, one per day,   about 8 MB
+    aws_vpc     1 day, AWS VPC flow logs,         about 0.4 MB
+    azure_flow  1 day, Azure VNet flow logs,      about 0.2 MB
 
 Documentation addresses only (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 198.18.0.0/15),
 except published research scanner ranges. Our network is 10.20.0.0/16 (and 10.30.0.0/16 in large).
@@ -90,6 +92,67 @@ class Log:
         lines = [x for x in (self.pa_line(r) for r in sorted(self.rows)) if x]
         with open(os.path.join(folder, "traffic.csv"), "w", newline="\n") as fh:
             fh.write("\n".join([PA_HEAD] + lines) + "\n")
+
+
+    def write_vpc(self, folder):
+        """AWS VPC flow logs, default version 2 format: one record per direction."""
+        os.makedirs(folder, exist_ok=True)
+        lines = []
+        for ts, src, dst, port, kind, out, back in sorted(self.rows):
+            if kind == "backscatter":
+                continue
+            sport, t = self.rnd.randint(1024, 65535), int(ts)
+            eni = "eni-0a1b2c3d4e5f60718"
+
+            def rec(a, b, ap, bp, pkts, byts, action, t=t):
+                return f"2 123456789012 {eni} {a} {b} {ap} {bp} 6 {pkts} {byts} {t} {t + 58} {action} OK"
+            if kind in ("failed", "reject"):
+                lines.append((t, rec(src, dst, sport, port, 1, 44, "REJECT")))
+            elif kind == "empty":
+                lines.append((t, rec(src, dst, sport, port, 2, 84, "ACCEPT")))
+                lines.append((t, rec(dst, src, port, sport, 1, 44, "ACCEPT")))
+            else:
+                po, pi = max(4, out // 1400 + 3), max(4, back // 1400 + 3)
+                lines.append((t, rec(src, dst, sport, port, po, out + po * 40, "ACCEPT")))
+                lines.append((t, rec(dst, src, port, sport, pi, back + pi * 40, "ACCEPT")))
+        with open(os.path.join(folder, "vpc-flow.log"), "w", newline="\n") as fh:
+            fh.write("version account-id interface-id srcaddr dstaddr srcport dstport protocol packets bytes "
+                     "start end action log-status\n" + "\n".join(x for _, x in sorted(lines)) + "\n")
+
+    def write_azure(self, folder):
+        """Azure virtual network flow logs: one PT1H.json per hour, as Network Watcher writes them."""
+        import json
+        hours: dict[int, list[str]] = {}
+        for ts, src, dst, port, kind, out, back in sorted(self.rows):
+            if kind == "backscatter":
+                continue
+            sport, ms = self.rnd.randint(1024, 65535), int(ts * 1000)
+            if kind in ("failed", "reject"):
+                tup = [f"{ms},{src},{dst},{sport},{port},6,I,D,NX,0,0,0,0"]
+            elif kind == "empty":
+                tup = [f"{ms},{src},{dst},{sport},{port},6,I,B,NX,0,0,0,0",
+                       f"{ms + 900},{src},{dst},{sport},{port},6,I,E,NX,2,120,1,60"]
+            else:
+                po, pi = max(4, out // 1400 + 3), max(4, back // 1400 + 3)
+                tup = [f"{ms},{src},{dst},{sport},{port},6,I,B,NX,0,0,0,0",
+                       f"{ms + 20000},{src},{dst},{sport},{port},6,I,E,NX,{po},{out + po * 40},{pi},{back + pi * 40}"]
+            hours.setdefault(int(ts // 3600), []).extend(tup)
+        for h, tuples in hours.items():
+            t = datetime.datetime.fromtimestamp(h * 3600, datetime.timezone.utc)
+            sub = os.path.join(folder, t.strftime("y=%Y"), t.strftime("m=%m"), t.strftime("d=%d"), t.strftime("h=%H"))
+            os.makedirs(sub, exist_ok=True)
+            doc = {"records": [{"time": t.strftime("%Y-%m-%dT%H:00:00.0000000Z"), "flowLogVersion": 4,
+                                "flowLogGUID": "00000000-0000-0000-0000-000000000000",
+                                "macAddress": "000D3AF87856", "category": "FlowLogFlowEvent",
+                                "flowLogResourceID": "/SUBSCRIPTIONS/EXAMPLE/RESOURCEGROUPS/NETWORKWATCHERRG/"
+                                                     "PROVIDERS/MICROSOFT.NETWORK/NETWORKWATCHERS/NW/FLOWLOGS/VNET-FLOWLOG",
+                                "targetResourceID": "/subscriptions/example/resourceGroups/rg/providers/"
+                                                    "Microsoft.Network/virtualNetworks/vnet-prod",
+                                "operationName": "FlowLogFlowEvent",
+                                "flowRecords": {"flows": [{"aclID": "example-nsg", "flowGroups": [
+                                    {"rule": "DefaultRule_DenyAllInBound", "flowTuples": tuples}]}]}}]}
+            with open(os.path.join(sub, "PT1H.json"), "w", newline="\n") as fh:
+                json.dump(doc, fh, separators=(",", ":"))
 
 
 # ---- what happens on the wire --------------------------------------------------------------
@@ -194,6 +257,49 @@ def small():
         ("Context", "167.94.138.120", "Censys (published research range) grabbing banners on 443"),
         ("Authorized", "198.51.100.200", "Your weekly scanner, listed in known_scanners.csv"),
     ])
+    return out, len(L.rows)
+
+
+def _cloud(L: Log):
+    t = T0
+    background(L, t, 1, 1300, [H(15), H(16)])
+    noise(L, t, 1, 300, ["10.20.1", "10.20.2"])
+    horizontal(L, "203.0.113.77", t + 3 * 3600, "10.20.1", 70, ports=(22, 443))
+    reach(L, "203.0.113.77", t + 3 * 3600 + 900, H(16), 443, back=1_800_000)
+    vertical(L, "198.51.100.88", t + 8 * 3600, H(30), range(1, 200))
+    sweep(L, "192.0.2.140", t + 13 * 3600, "10.20.2", 30, 3389, 20)
+    research(L, "167.94.138.120", t + 600, "10.20.1", 120)
+    authorized(L, "198.51.100.200", t + 22 * 3600, "10.20.1", 80)
+
+
+_CLOUD_ROWS = [
+    ("Alert", "203.0.113.77", "Horizontal scan of 70 hosts on 22 and 443, then 1.8 MB back from 10.20.1.16:443"),
+    ("Lead", "198.51.100.88", "Vertical scan of 199 ports on 10.20.1.30, nothing answered"),
+    ("Lead", "192.0.2.140", "RDP service sweep of 30 hosts, one every 20 seconds"),
+    ("Context", "167.94.138.120", "Censys (published research range) grabbing banners on 443"),
+    ("Authorized", "198.51.100.200", "Your weekly scanner, listed in known_scanners.csv"),
+]
+
+
+def aws_vpc():
+    out = os.path.join(ROOT, "aws_vpc")
+    L = Log(44)
+    _cloud(L)
+    L.write_vpc(out)
+    known(out, [["198.51.100.200", "Weekly vulnerability scan", "SOC", "2027-06-30", "10.20.0.0/16"]])
+    expected(out, "AWS VPC flow logs sample: one day", "One day of AWS VPC flow logs (default format, one record "
+             "per direction) for a VPC using 10.20.0.0/16. Garita joins the two directions of each session.", _CLOUD_ROWS)
+    return out, len(L.rows)
+
+
+def azure_flow():
+    out = os.path.join(ROOT, "azure_flow")
+    L = Log(55)
+    _cloud(L)
+    L.write_azure(out)
+    known(out, [["198.51.100.200", "Weekly vulnerability scan", "SOC", "2027-06-30", "10.20.0.0/16"]])
+    expected(out, "Azure flow logs sample: one day", "One day of Azure virtual network flow logs (PT1H.json, one "
+             "folder per hour, as Network Watcher writes them) for a network using 10.20.0.0/16.", _CLOUD_ROWS)
     return out, len(L.rows)
 
 
@@ -308,7 +414,7 @@ def large():
 
 
 def main():
-    for make in (small, medium, large):
+    for make in (small, medium, large, aws_vpc, azure_flow):
         name = make.__name__
         path = os.path.join(ROOT, name)
         if os.path.isdir(path):

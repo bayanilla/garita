@@ -31,6 +31,12 @@ class Samples(unittest.TestCase):
     def test_large(self):
         self.check("large")
 
+    def test_aws_vpc(self):
+        self.check("aws_vpc")
+
+    def test_azure_flow(self):
+        self.check("azure_flow")
+
 
 class TimeZone(unittest.TestCase):
     def test_times_are_utc_whatever_the_computer_clock_zone(self):
