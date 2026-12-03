@@ -48,7 +48,7 @@ the first start makes its own environment in `.venv` and installs DuckDB there.
 | Linux | `python3 start_garita.py` |
 
 The start page opens in your browser at `http://127.0.0.1:8795/` (the next free port if that one
-is busy). Pick a folder of logs (Browse opens the Mac or Windows folder picker), add your public
+is busy). Click **Choose folder…** to pick the logs folder in Finder or File Explorer (or paste a path), add your public
 ranges, press **Analyze**, and the report opens when it is done. Reports are kept in
 `~/Garita-runs` (set `GARITA_RUNS` to change it) and listed on the start page.
 

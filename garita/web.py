@@ -75,13 +75,17 @@ def _runs() -> list[tuple[str, str]]:
 
 _WIN_PICKER = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; "
                "$f.Description = 'Folder of Zeek or Palo Alto logs'; "
-               "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $f.SelectedPath }")
+               "$o = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; "
+               "if ($f.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { $f.SelectedPath }")
 
 
 def _picker() -> list[str] | None:
     system = platform.system()
     if system == "Darwin" and shutil.which("osascript"):
-        return ["osascript", "-e", 'POSIX path of (choose folder with prompt "Folder of Zeek or Palo Alto logs")']
+        # Ask through Finder so the picker comes to the front instead of opening behind the browser.
+        return ["osascript", "-e", 'tell application "Finder"', "-e", "activate",
+                "-e", 'set f to POSIX path of (choose folder with prompt "Folder of Zeek or Palo Alto logs")',
+                "-e", "end tell", "-e", "return f"]
     if system == "Windows":
         ps = shutil.which("powershell") or shutil.which("pwsh")
         if ps:
@@ -107,13 +111,13 @@ def pick_folder() -> str:
 
 def home(folder: str = "", nets: str = "", error: str = "") -> bytes:
     runs = "".join(f"<tr><td><a href=\"{u}\">{html.escape(n)}</a></td></tr>" for n, u in _runs())
-    browse = (f"<button type=submit formaction=\"/browse\" name=t value=\"{TOKEN}\">Browse…</button>"
+    browse = (f"<button type=submit formaction=\"/browse\" formnovalidate name=t value=\"{TOKEN}\">Choose folder…</button>"
               if can_browse() else "")
     err = f"<p class=err>{html.escape(error)}</p>" if error else ""
     return _page(f"""<div class=card><h1>Find outside scanners</h1>
-<p>Pick a folder of Zeek <code>conn.log</code> or Palo Alto traffic logs (plain or .gz). Garita reads every file in it, including subfolders, and opens the report when it is done.</p>
+<p>Click <b>Choose folder…</b> (or paste a path) to pick a folder of Zeek <code>conn.log</code> or Palo Alto traffic logs (plain or .gz). Garita reads every file in it, including subfolders, and opens the report when it is done.</p>
 {err}<form method=post action="/analyze"><input type=hidden name=t value="{TOKEN}">
-<label for=folder>Logs folder</label><div class=row><input type=text id=folder name=folder value="{html.escape(folder)}" placeholder="{html.escape(_example())}" required>{browse}</div>
+<label for=folder>Logs folder</label><div class=row><input type=text id=folder name=folder value="{html.escape(folder)}" placeholder="{html.escape(_example())}">{browse}</div>
 <label for=nets>Your public ranges <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
 <input type=text id=nets name=nets value="{html.escape(nets)}" placeholder="203.0.113.0/24 198.51.100.0/25" style="width:100%">
 <div class=hint>Private ranges are always yours. Add your public ones so scans of them count. Separate with spaces or commas.</div>
