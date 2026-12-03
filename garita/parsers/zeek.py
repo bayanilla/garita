@@ -18,6 +18,11 @@ _KEYS = {  # JSON key spellings: Zeek's own, and the underscore form some shippe
 }
 
 
+def _seen(names) -> dict:
+    """The field names this file really uses, so generated SIEM queries can use the same ones."""
+    return {k: next((n for n in alts if n in names), None) for k, alts in _KEYS.items()}
+
+
 def sniff(first_lines: list[str]) -> bool:
     for line in first_lines:
         s = line.strip()
@@ -67,6 +72,8 @@ def read(path: str, stats: dict):
                 except ValueError:
                     stats["skipped"] = stats.get("skipped", 0) + 1
                     continue
+                if "fields" not in stats:
+                    stats["fields"] = _seen(obj)
 
                 def get(k, obj=obj):
                     for key in _KEYS[k]:
@@ -78,6 +85,8 @@ def read(path: str, stats: dict):
                     stats["skipped"] = stats.get("skipped", 0) + 1
                     continue
                 cells = dict(zip(names, line.rstrip("\r\n").split(sep)))
+                if "fields" not in stats:
+                    stats["fields"] = _seen(names)
 
                 def get(k, cells=cells):
                     for key in _KEYS[k]:

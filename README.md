@@ -58,6 +58,28 @@ self-contained `report.html`, and **Export IPs** saves the alert IPs, the alert 
 IPs in the table as you filtered it, one per line (`.txt`, ready for a block list), or the table as
 CSV with tier, rules and what each source reached. Export works in a saved copy of the report too.
 
+## Detection rules for your SIEM
+
+Garita looks back at a folder of logs; a SIEM watches all the time. The **Detections** tab turns
+the same rules into queries you can schedule, written from the traffic it just read:
+
+| Platform | Rules |
+|---|---|
+| Splunk (SPL), Elastic (ES\|QL), Microsoft Sentinel (KQL) | horizontal, vertical, admin ports, service sweep, scan then connect |
+| Sigma (correlation rules) | horizontal, vertical, admin ports, service sweep |
+
+- **Thresholds from your data.** Each rule has a table of how often it would have fired on these
+  logs at several thresholds. Pick a row and the number in the query changes.
+- **Your field names.** Zeek queries use the names in your files (`id.orig_h` or `id_orig_h`).
+  Palo Alto queries use each platform's usual names, because a SIEM does not keep the export's
+  column titles; the tab says which to check.
+- **Your network and your scanners.** Only the internal ranges that received traffic, and the
+  research and authorized scanners that really showed up (expired authorizations are not excluded).
+
+The same queries are written to `detections/<platform>/` next to the report, with the report's
+thresholds. They were **not run against a live SIEM**: test each one before you schedule it. SIEM
+queries count in fixed, overlapping blocks of time, so counts can differ slightly from the report.
+
 ## Sample data
 
 Three made-up sets, each with an `EXPECTED.md` answer key. The start page has a button for each.
