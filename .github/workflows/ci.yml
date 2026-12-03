@@ -16,10 +16,12 @@ jobs:
         python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # uv can still install Python 3.9 on every runner image; setup-python no longer has it on Ubuntu 26.04.
+      - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r requirements.txt
+          activate-environment: true
+      - run: uv pip install -r requirements.txt
       - run: python -m unittest discover -s tests -t . -v
       - name: Demo day finds the 3 planted alerts
         run: python -m garita analyze samples/demo_perimeter -o out
