@@ -78,3 +78,15 @@ class StartPage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChooseFolder(unittest.TestCase):
+    def test_choose_folder_works_with_an_empty_field(self):
+        orig = web.can_browse
+        web.can_browse = lambda: True
+        try:
+            page = web.home().decode()
+        finally:
+            web.can_browse = orig
+        self.assertIn("formnovalidate", page)
+        self.assertNotIn(" required", page)
