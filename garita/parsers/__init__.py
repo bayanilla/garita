@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from . import azureflow, paloalto, vpcflow, zeek
+from . import azureflow, generic, paloalto, vpcflow, zeek
 from .common import open_text
 
 LIST_FILES = {"known_scanners.csv", "known_bad.csv", "research_scanners.csv", "garita.json"}
@@ -31,10 +31,12 @@ def kind(path: str) -> str | None:
         return None
     if zeek.sniff(head):
         return "zeek"
-    if paloalto.sniff(head):
+    if paloalto.sniff(head) and paloalto.readable(path):
         return "paloalto"
     if azureflow.sniff(head):
         return "azure_flow"
     if vpcflow.sniff(head):
         return "aws_vpc"
+    if generic.sniff(path):
+        return "generic"
     return None

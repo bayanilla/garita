@@ -121,7 +121,7 @@ def home(folder: str = "", nets: str = "", error: str = "") -> bytes:
               if can_browse() else "")
     err = f"<p class=err>{html.escape(error)}</p>" if error else ""
     return _page(f"""<div class=card><h1>New analysis</h1>
-<p>Click <b>Choose folder…</b> (or paste a path) to pick a folder of Zeek <code>conn.log</code> or Palo Alto traffic logs (plain or .gz). Garita reads every file in it, including subfolders, and opens the report when it is done.</p>
+<p>Click <b>Choose folder…</b> (or paste a path) to pick a folder of network logs: Zeek <code>conn.log</code>, Palo Alto traffic, AWS VPC or Azure flow logs, or any other log with addresses and ports (plain or .gz). Garita reads every file in it, including subfolders, and opens the report when it is done.</p>
 {err}<form method=post action="/analyze"><input type=hidden name=t value="{TOKEN}">
 <label for=folder>Logs folder</label><div class=row><input type=text id=folder name=folder value="{html.escape(folder)}" placeholder="{html.escape(_example())}">{browse}</div>
 <label for=nets>Your public ranges <span style="font-weight:400;color:var(--muted)">(optional)</span></label>

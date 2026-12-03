@@ -15,7 +15,7 @@ import duckdb
 
 from . import parsers
 from .errors import UserError
-from .parsers import azureflow, paloalto, vpcflow, zeek
+from .parsers import azureflow, generic, paloalto, vpcflow, zeek
 from .parsers.common import FLOW_COLUMNS
 
 TYPES = {"ts": "DOUBLE", "src_ip": "VARCHAR", "src_port": "INTEGER", "dst_ip": "VARCHAR",
@@ -44,14 +44,15 @@ def load(con: duckdb.DuckDBPyConnection, paths: list[str], cfg) -> dict:
                 stats: dict = {}
                 rows = (zeek.read(path, stats) if k == "zeek" else vpcflow.read(path, stats) if k == "aws_vpc"
                         else azureflow.read(path, stats) if k == "azure_flow"
+                        else generic.read(path, stats) if k == "generic"
                         else paloalto.read(path, stats, cfg.paloalto))
                 for row in rows:
                     w.writerow(["" if v is None else v for v in row])
                 report["files"].append({"path": path, "kind": k, **stats})
                 report["sessions"] += stats.get("sessions", 0)
         if not report["files"]:
-            raise UserError("none of the files is a Zeek conn.log, a Palo Alto traffic log, an AWS VPC flow log "
-                            "or an Azure flow log")
+            raise UserError("none of the files could be read as network traffic. Garita needs a time, a source "
+                            "address, a destination address and a destination port in each record")
         cols = ", ".join(f"'{c}': '{TYPES[c]}'" for c in FLOW_COLUMNS)
         con.execute(f"""CREATE OR REPLACE TABLE flows AS
             SELECT to_timestamp(ts)::TIMESTAMP AS t, * FROM read_csv('{tmp.replace("'", "''")}',

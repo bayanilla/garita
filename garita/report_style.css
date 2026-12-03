@@ -83,3 +83,5 @@ a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,.
 .tune .note{margin-top:6px}
 .code{background:var(--bar);border:1px solid var(--line);border-radius:4px;padding:12px 14px;margin:0;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg);white-space:pre;tab-size:2}
 @media(max-width:700px){.facts2>div{grid-template-columns:1fr;gap:2px}}
+
+.readnote{margin-bottom:14px}.readnote .facts2{display:flex;flex-wrap:wrap;gap:4px 22px}.readnote .lead{margin:8px 0 6px}

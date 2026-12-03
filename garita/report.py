@@ -28,6 +28,7 @@ PAGE = """<!doctype html><html lang="en" data-theme="graphite"><head><meta chars
 </div>
 <main>
 <section class="scr" id="s-scanners">
+<div class="card readnote" id="readnote" hidden></div>
 <div class="kpis" id="kpis"></div>
 <div class="card" style="margin-top:14px"><h3>Scanning sources per hour <span>· by tier</span></h3><div class="fig" id="f-hours" style="height:170px"></div>
 <div class="legend"><span><i style="background:var(--dim)"></i>Context</span><span><i style="background:var(--green)"></i>Authorized</span><span><i style="background:var(--accent)"></i>Lead</span><span><i style="background:var(--red)"></i>Alert</span></div></div>
@@ -66,6 +67,14 @@ const ipkey=ip=>ip.includes(':')?ip:ip.split('.').map(x=>x.padStart(3,'0')).join
 const who=s=>s.labels.length?s.labels.map(l=>`<b>${esc(l.name)}</b>${l.kind==='known_bad'?' · known bad':l.kind==='research'?' · research':l.kind==='authorized'?' · authorized'+(l.owner?' · owner '+esc(l.owner):'')+(l.expires?' · until '+esc(l.expires):''):''}`).join('; '):'not on any list';
 const ruleTxt=r=>`${RN[r.rule]||r.rule}${r.rule==='service_sweep'?' '+esc(r.detail):''}`;
 document.getElementById('run').textContent=`${D.inputs.sessions.toLocaleString()} sessions · ${D.inputs.files.length} file(s) · ${when(D.span.first)} to ${when(D.span.last)} UTC · ${D.probing_sources.toLocaleString()} outside sources probed`;
+{const FL={ts:'time',src:'source address',dst:'destination address',sport:'source port',dport:'destination port',proto:'protocol',action:'action',bytes_in:'bytes back',bytes_out:'bytes sent',pkts_in:'packets back',app:'application',src_zone:'source zone',dst_zone:'destination zone'};
+const HOW={'header':'by its column names','header and values':'by its column names, and by what the values look like where a name was not recognised','values only':'by what the values look like, because it has no header row','json':'by its JSON field names','key=value':'by its key=value names'};
+const odd=D.inputs.files.filter(f=>f.kind==='generic'||f.realigned||f.note);
+if(odd.length){const el=document.getElementById('readnote');el.hidden=false;
+el.innerHTML='<h3>How these logs were read <span>· check that the columns are the right ones</span></h3>'+odd.map(f=>{const name=esc(f.path.split('/').pop().split(String.fromCharCode(92)).pop());let t=`<p class="lead"><b>${name}</b>`;
+if(f.kind==='generic'){t+=` is not a format Garita knows, so it was read ${HOW[f.read_as]||'by the general reader'}.</p><div class="facts2">`+Object.keys(FL).filter(k=>f.fields&&f.fields[k]).map(k=>`<span>${FL[k]} <b>${esc(f.fields[k])}</b>${(f.guessed||[]).includes(k)?' (from values)':''}</span>`).join('')+'</div>'}else t+=' had rows that did not line up with its header.</p>';
+const bits=[];if(f.realigned)bits.push(`${f.realigned.toLocaleString()} rows had a field too many or too few and were lined up again by finding the addresses.`);if(f.skipped)bits.push(`${f.skipped.toLocaleString()} rows could not be read and were left out.`);if(f.note)bits.push(esc(f.note));
+return t+(bits.length?`<div class="note">${bits.join(' ')}</div>`:'')}).join('')}}
 const K=[['alert','Alerts: scanned, then reached something'],['lead','Leads: a scan rule fired'],['context','Context: known research scanners'],['authorized','Authorized: your own scanners']];
 document.getElementById('kpis').innerHTML=K.map(([k,t])=>`<div class="kpi ${k==='context'?'ctx':k==='authorized'?'auth':k}"><b>${D.counts[k].toLocaleString()}</b><span>${t}</span></div>`).join('');
 document.getElementById('kpis').style.gridTemplateColumns='repeat(auto-fit,minmax(12em,1fr))';
