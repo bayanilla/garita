@@ -7,7 +7,7 @@ import os
 
 _CSS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_style.css"), encoding="utf-8").read()
 
-PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="en" data-theme="graphite"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Garita report</title><style>__CSS__</style></head><body>
@@ -15,6 +15,16 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 30V14l10-8 10 8v16z" fill="#2a2c30" stroke="#45b0c2" stroke-width="1.6"/><path d="M4 15 16 5l12 10" fill="none" stroke="#62c1d1" stroke-width="2"/><rect x="13" y="17" width="6" height="4" rx="1" fill="#45b0c2"/><path d="M16 1v4" stroke="#62c1d1" stroke-width="1.6"/></svg>Garita</div>
 <div class="run" id="run"></div>
 <nav class="tabs" id="tabs"><a href="#scanners">Scanners</a><a href="#source">Source detail</a><a href="#reached">Scan then connect</a></nav>
+<div class="acts">
+<details class="menu" id="ipmenu"><summary class="btn">Export IPs ▾</summary><div class="menu-list">
+<button data-ips="alert">Alert IPs <span id="n-alert"></span></button>
+<button data-ips="alert,lead">Alert and lead IPs <span id="n-al"></span></button>
+<button data-ips="shown">IPs in the table now <span id="n-shown"></span></button>
+<hr><button data-csv="shown">Table now as CSV, with tier, rules and what it reached</button>
+</div></details>
+<a class="btn" id="dl" hidden>Download report</a>
+<a class="btn pri" id="new" href="/" hidden>New analysis</a>
+</div>
 </div>
 <main>
 <section class="scr" id="s-scanners">
@@ -52,14 +62,14 @@ const K=[['alert','Alerts: scanned, then reached something'],['lead','Leads: a s
 document.getElementById('kpis').innerHTML=K.map(([k,t])=>`<div class="kpi ${k==='context'?'ctx':k==='authorized'?'auth':k}"><b>${D.counts[k].toLocaleString()}</b><span>${t}</span></div>`).join('');
 document.getElementById('kpis').style.gridTemplateColumns='repeat(auto-fit,minmax(12em,1fr))';
 
-const on={alert:true,lead:true,context:false,authorized:false};
+const on={alert:true,lead:true,context:false,authorized:false};let shownRows=[];
 const chips=document.getElementById('chips');
 const drawChips=()=>{chips.innerHTML=Object.keys(on).map(k=>`<span class="chip ${on[k]?'on':''}" data-k="${k}">${TN[k]} ${D.counts[k]}</span>`).join(' ')};
 chips.addEventListener('click',e=>{const k=e.target.dataset.k;if(k){on[k]=!on[k];drawChips();table()}});
 const q=document.getElementById('q');q.addEventListener('input',()=>table());
 const table=()=>{const f=q.value.trim().toLowerCase();
 const rows=D.sources.filter(s=>on[s.tier]&&(!f||JSON.stringify([s.source,s.labels,s.rules.map(r=>r.rule+' '+(r.detail||'')),s.reached.map(h=>h.host)]).toLowerCase().includes(f)));
-const shown=rows.slice(0,500);
+shownRows=rows;const shown=rows.slice(0,500);
 document.getElementById('t-src').innerHTML=shown.map(s=>{const hb=s.reached.reduce((a,h)=>a+h.bytes_back,0);
 return `<tr data-ip="${esc(s.source)}"><td><span class="tier ${TC[s.tier]}">${TN[s.tier]}</span></td><td class="mono">${esc(s.source)}</td><td class="lab">${who(s)}</td><td>${s.rules.map(r=>`<span class="rule">${ruleTxt(r)}</span>`).join('')}</td><td class="n">${s.peak_hosts||''}</td><td class="n">${s.peak_ports||''}</td><td class="n">${s.failed_pct}%</td><td class="${s.reached.length&&s.tier==='alert'?'reach':'lab'}">${s.reached.length?`${s.reached.length} host:port, ${bytes(hb)}`:'nothing'}</td><td class="mono">${when(s.first_seen)}</td></tr>`}).join('')||`<tr><td colspan="9" class="lab">No sources match. ${D.sources.length?'Turn on more tiers above.':'No scan rule fired on these logs.'}</td></tr>`;
 document.getElementById('t-note').textContent=`${shown.length} of ${D.sources.length} flagged sources shown. Sorted by tier, then by peak. Click a row for its detail.`};
@@ -122,6 +132,25 @@ o+=`<text x="${ml}" y="${H-6}">${esc(when(new Date(t0).toISOString()))}</text><t
 document.getElementById('t-reach').innerHTML=alerts.flatMap(s=>s.reached.map(h=>`<tr><td class="mono">${esc(s.source)}</td><td class="mono">${esc(h.host)}</td><td>${esc(h.service)}</td><td>${h.probed_first?'yes':'no'}</td><td class="n">${h.minutes_after_first_probe} min</td><td class="n">${h.sessions}</td><td class="n reach">${bytes(h.bytes_back)}</td><td class="lab">${esc(h.state||'')}</td></tr>`)).join('')||'<tr><td colspan="8" class="lab">None.</td></tr>';
 
 drawChips();table();
+// Downloads. Everything is built in the page, so it works offline and from a saved copy too.
+const save=(name,text,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+const stamp=(D.span.last||'').slice(0,10)||'run';
+const ipsOf=rows=>[...new Set(rows.map(s=>s.source))].sort((a,b)=>ipkey(a)<ipkey(b)?-1:ipkey(a)>ipkey(b)?1:0);
+const cell=v=>{v=String(v??'');if(/^[=+\\-@\\t\\r]/.test(v))v="'"+v;return /[",\\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const menu=document.getElementById('ipmenu');
+const counts=()=>{document.getElementById('n-alert').textContent=D.counts.alert;document.getElementById('n-al').textContent=D.counts.alert+D.counts.lead;document.getElementById('n-shown').textContent=ipsOf(shownRows).length};
+menu.addEventListener('toggle',counts);
+menu.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+if(b.dataset.ips){const k=b.dataset.ips;const rows=k==='shown'?shownRows:D.sources.filter(s=>k.split(',').includes(s.tier));
+save(`garita-${k==='shown'?'ips':k.replace(',','-')}-${stamp}.txt`,ipsOf(rows).join('\\n')+(rows.length?'\\n':''),'text/plain')}
+if(b.dataset.csv){const head=['tier','source','who','rules','peak_hosts','peak_ports','failed_pct','reached','bytes_back','first_seen','last_seen'];
+const lines=shownRows.map(s=>[s.tier,s.source,s.labels.map(l=>l.name+(l.kind?' ('+l.kind+')':'')).join('; '),s.rules.map(r=>r.rule+(r.detail?' '+r.detail:'')).join('; '),s.peak_hosts||'',s.peak_ports||'',s.failed_pct,s.reached.map(h=>h.host+' '+h.service).join('; '),s.reached.reduce((a,h)=>a+h.bytes_back,0),when(s.first_seen),when(s.last_seen)].map(cell).join(','));
+save(`garita-scanners-${stamp}.csv`,[head.join(','),...lines].join('\\r\\n')+'\\r\\n','text/csv')}
+menu.open=false});
+document.addEventListener('click',e=>{if(menu.open&&!menu.contains(e.target))menu.open=false});
+// Served by the Garita start page: offer a fresh analysis and a download of this file.
+if(/^https?:$/.test(location.protocol)&&location.pathname.startsWith('/runs/')){
+const dl=document.getElementById('dl');dl.href=location.pathname+'?download=1';dl.hidden=false;document.getElementById('new').hidden=false}
 const show=()=>{const id=(location.hash||'#scanners').slice(1);const ok=['scanners','source','reached'].includes(id)?id:'scanners';
 document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!=='s-'+ok);document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+ok));if(ok==='source')detail()};
 window.addEventListener('hashchange',show);show();

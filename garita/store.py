@@ -29,6 +29,9 @@ def load(con: duckdb.DuckDBPyConnection, paths: list[str], cfg) -> dict:
     if not found:
         raise UserError("no files found at " + ", ".join(paths))
     report = {"files": [], "ignored": [], "sessions": 0}
+    # Every time in Garita is UTC. Without this DuckDB converts to the computer's own time zone,
+    # and the report would label local times as UTC.
+    con.execute("SET TimeZone = 'UTC'")
     fd, tmp = tempfile.mkstemp(prefix="garita_", suffix=".csv")
     try:
         with os.fdopen(fd, "w", newline="", encoding="utf-8") as out:

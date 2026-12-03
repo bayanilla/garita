@@ -46,7 +46,7 @@ class StartPage(unittest.TestCase):
     def test_page_opens(self):
         status, body, _ = self.get("/")
         self.assertEqual(status, 200)
-        self.assertIn("Find outside scanners", body)
+        self.assertIn("New analysis", body)
 
     def test_other_host_names_are_refused(self):
         self.assertEqual(self.get("/", {"Host": "evil.example"})[0], 403)
@@ -71,6 +71,13 @@ class StartPage(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(url.endswith("/report.html"), url)
         self.assertIn("Garita report", body)
+        self.assertIn("Export IPs", body)
+        req = urllib.request.Request(url + "?download=1")
+        with urllib.request.urlopen(req) as r:
+            self.assertIn("attachment", r.headers["Content-Disposition"])
+            self.assertIn(".html", r.headers["Content-Disposition"])
+        _, home, _ = self.get("/")
+        self.assertIn("Download report", home)
 
     def test_run_files_cannot_escape_the_runs_folder(self):
         self.assertEqual(self.get("/runs/..%2F..%2Fetc/report.html")[0], 404)

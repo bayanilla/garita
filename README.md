@@ -50,7 +50,26 @@ the first start makes its own environment in `.venv` and installs DuckDB there.
 The start page opens in your browser at `http://127.0.0.1:8795/` (the next free port if that one
 is busy). Click **Choose folder…** to pick the logs folder in Finder or File Explorer (or paste a path), add your public
 ranges, press **Analyze**, and the report opens when it is done. Reports are kept in
-`~/Garita-runs` (set `GARITA_RUNS` to change it) and listed on the start page.
+`~/Garita-runs` (set `GARITA_RUNS` to change it) and listed on the start page, each with
+**Open** and **Download report**.
+
+In the report, **New analysis** goes back to the start page, **Download report** saves the
+self-contained `report.html`, and **Export IPs** saves the alert IPs, the alert and lead IPs, or the
+IPs in the table as you filtered it, one per line (`.txt`, ready for a block list), or the table as
+CSV with tier, rules and what each source reached. Export works in a saved copy of the report too.
+
+## Sample data
+
+Three made-up sets, each with an `EXPECTED.md` answer key. The start page has a button for each.
+
+| Sample | What | Size | Finds |
+|---|---|---|---|
+| `samples/small` | 1 day, Zeek `conn.log` | 0.3 MB | 1 alert, 1 lead, 1 context, 1 authorized |
+| `samples/medium` | 2 days, Palo Alto traffic CSV | 2.3 MB | 2 alerts, 3 leads, 2 context, 1 authorized |
+| `samples/large` | 7 days, Zeek, one folder per day, two networks | 8.1 MB | 5 alerts, 7 leads, 2 context, 1 authorized |
+
+The large set also plants a slow scan, a distributed scan and backscatter that Garita does not flag
+today; its answer key says why. `samples/demo_perimeter` is the original one-day demo.
 
 **No internet on the analysis machine?** On a connected machine of the same kind run
 `pip download -r requirements.txt -d wheels`, copy the `wheels` folder next to `start_garita.py`,
@@ -105,7 +124,8 @@ Every threshold can be changed in a `garita.json` passed with `-c`. Unknown name
 
 ```sh
 python3 -m unittest discover -s tests -t .
-python3 scripts/make_demo.py   # rebuilds samples/demo_perimeter
+python3 scripts/make_demo.py      # rebuilds samples/demo_perimeter
+python3 scripts/make_samples.py   # rebuilds samples/small, medium and large (same bytes every time)
 ```
 
 GitHub runs the tests on Windows, Mac and Linux, with Python 3.9 and 3.13, for every pull request.
