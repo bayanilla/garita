@@ -1,0 +1,2 @@
+address,name,owner,expires,scope
+198.51.100.200,Weekly vulnerability scan,SOC,2027-06-30,10.20.0.0/16

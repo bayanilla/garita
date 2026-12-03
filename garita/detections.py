@@ -30,7 +30,8 @@ PLATFORMS = [
     {"id": "kusto", "name": "Sentinel (KQL)", "ext": "kql"},
     {"id": "sigma", "name": "Sigma", "ext": "yml"},
 ]
-SENSOR_NAMES = {"zeek": "Zeek conn", "paloalto": "Palo Alto traffic"}
+SENSOR_NAMES = {"zeek": "Zeek conn", "paloalto": "Palo Alto traffic", "aws_vpc": "AWS VPC flow logs",
+                "azure_flow": "Azure flow logs"}
 CANDIDATES = {"horizontal": [10, 25, 50, 100, 250], "vertical": [10, 20, 50, 100, 500],
               "admin_ports": [3, 5, 8, 10], "service_sweep": [10, 20, 50, 100]}
 ATTACK = {"horizontal": ["T1595.001", "T1046"], "vertical": ["T1595.002", "T1046"],
@@ -166,6 +167,44 @@ def _fields(platform: str, sensor: str, files: list[dict]) -> dict:
                     "time": "TimeGenerated", "from_files": True}
         return {"src": z["src"], "dst": z["dst"], "dport": z["dport"], "proto": z["proto"], "state": z["state"],
                 "from_files": True}
+    if sensor == "aws_vpc":
+        # One record per direction in a SIEM, so "data" is what the source itself sent in an accepted flow.
+        if platform == "splunk":
+            return {"source": "index=<your_aws_index> sourcetype=aws:cloudwatchlogs:vpcflow", "src": "src_ip",
+                    "dst": "dest_ip", "dport": "dest_port", "proto": "protocol", "state": "vpcflow_action",
+                    "back": "bytes", "back_expr": "if(packets>3, bytes, 0)", "allow": ["accept", "allowed"],
+                    "time": "_time"}
+        if platform == "esql":
+            return {"source": "logs-aws.vpcflow-*", "src": "source.ip", "dst": "destination.ip",
+                    "dport": "destination.port", "proto": "network.transport", "state": "aws.vpcflow.action",
+                    "back": "network.bytes", "back_expr": "CASE(network.packets > 3, network.bytes, 0)",
+                    "allow": ["accept", "allowed"], "time": "@timestamp"}
+        if platform == "kusto":
+            return {"source": "AWSVPCFlow", "src": "SrcAddr", "dst": "DstAddr", "dport": "DstPort",
+                    "proto": "Protocol", "state": "Action", "back": "Bytes",
+                    "proto_expr": 'case(Protocol == 6, "tcp", Protocol == 17, "udp", tostring(Protocol))',
+                    "back_expr": "iff(Packets > 3, tolong(Bytes), 0)", "allow": ["accept", "allowed"],
+                    "time": "TimeGenerated"}
+        return {"src": "srcaddr", "dst": "dstaddr", "dport": "dstport", "proto": "protocol", "state": "action",
+                "deny": ["REJECT"], "logsource": "    product: aws\n    service: vpcflow"}
+    if sensor == "azure_flow":
+        if platform == "splunk":
+            return {"source": "index=<your_azure_index> sourcetype=mscs:nsg:flow", "src": "src_ip", "dst": "dest_ip",
+                    "dport": "dest_port", "proto": "transport", "state": "action", "back": "bytes_in",
+                    "allow": ["a", "allow", "allowed"], "time": "_time"}
+        if platform == "esql":
+            return {"source": "logs-azure_network_watcher_vnet.log-*, logs-azure_network_watcher_nsg.log-*",
+                    "src": "source.ip", "dst": "destination.ip", "dport": "destination.port",
+                    "proto": "network.transport", "state": "event.type", "back": "destination.bytes",
+                    "allow": ["allowed", "allow"], "time": "@timestamp"}
+        if platform == "kusto":
+            return {"source": "NTANetAnalytics", "src": "SrcIp", "dst": "DestIp", "dport": "DestPort",
+                    "proto": "L4Protocol", "state": "FlowStatus", "back": "BytesDestToSrc",
+                    "src_expr": 'iff(isnotempty(SrcIp), SrcIp, tostring(split(SrcPublicIps, "|")[0]))',
+                    "proto_expr": 'case(L4Protocol == "T", "tcp", L4Protocol == "U", "udp", tolower(L4Protocol))',
+                    "pre": '| where SubType == "FlowLog"', "allow": ["a", "allowed"], "time": "TimeGenerated"}
+        return {"src": "src_ip", "dst": "dst_ip", "dport": "dst_port", "proto": "protocol", "state": "action",
+                "deny": ["D", "Denied"], "logsource": "    product: azure\n    service: networkwatcher"}
     if platform == "splunk":
         return {"source": "index=<your_firewall_index> sourcetype=pan:traffic", "src": "src_ip", "dst": "dest_ip",
                 "dport": "dest_port", "proto": "transport", "state": "action", "back": "bytes_in",
@@ -191,6 +230,18 @@ def _check_note(platform: str, sensor: str, f: dict, files: list[dict]) -> str:
     if sensor == "zeek":
         return ("Field names are Elastic's (ECS) for the Zeek integration; your files call them "
                 f"{_zeek_names(files).get('src', 'id.orig_h')} and so on. Check the index pattern.")
+    if sensor == "aws_vpc":
+        usual = {"splunk": "the Splunk Add-on for AWS", "esql": "Elastic's AWS integration",
+                 "kusto": "Sentinel's AWSVPCFlow table", "sigma": "the flow log's own field names"}[platform]
+        return (f"Field names are {usual if platform == 'sigma' else 'the usual ones for ' + usual}. A SIEM holds one "
+                "record per direction, so a probe is a rejected record or one of 3 packets or fewer, and \"data\" is "
+                "what the source itself sent in an accepted flow. Check the names.")
+    if sensor == "azure_flow":
+        usual = {"splunk": "the Splunk Add-on for Microsoft Cloud Services",
+                 "esql": "Elastic's Azure Network Watcher integrations",
+                 "kusto": "Traffic Analytics (the NTANetAnalytics table)", "sigma": "placeholders"}[platform]
+        return (f"Azure flow tuples carry no field names, so these are {'' if platform == 'sigma' else 'the usual ones for '}"
+                f"{usual}. This is the least certain mapping here: check every name before use.")
     seen = next((x["fields"] for x in files if x.get("kind") == "paloalto" and x.get("fields")), None)
     usual = {"splunk": "the Splunk Add-on for Palo Alto Networks", "esql": "Elastic's Palo Alto integration",
              "kusto": "Sentinel's CommonSecurityLog table", "sigma": "Sigma's firewall category"}[platform]
@@ -222,7 +273,7 @@ def _spl_field(name: str) -> str:
 def _spl_base(f: dict, sensor: str, internal, excluded, lookback: str) -> list[str]:
     lines = [f"{f['source']} earliest=-{lookback} latest=now",
              f"| eval src={_spl_field(f['src'])}, dst={_spl_field(f['dst'])}, dport={_spl_field(f['dport'])}, "
-             f"proto=lower({_spl_field(f['proto'])}), back=coalesce({_spl_field(f['back'])}, 0)"]
+             f"proto=lower({_spl_field(f['proto'])}), back=coalesce({f.get('back_expr') or _spl_field(f['back'])}, 0)"]
     ours = " OR ".join(f'cidrmatch("{n}", dst)' for n in internal)
     theirs = " OR ".join(f'cidrmatch("{n}", src)' for n in internal)
     lines.append(f"| where ({ours}) AND NOT ({theirs})")
@@ -236,7 +287,9 @@ def _spl_probe(f: dict, sensor: str) -> str:
         st = _spl_field(f["state"])
         return (f"in({st}, {_q(sorted(FAILED_STATES))}) OR (in({st}, {_q(sorted(OPENED_STATES))}) AND back=0)")
     st = _spl_field(f["state"])
-    return f'NOT in({st}, "allow", "allowed") OR back=0 OR in({_spl_field(f["app"])}, "incomplete", "insufficient-data")'
+    allow = f.get("allow") or ["allow", "allowed"]
+    app = f' OR in({_spl_field(f["app"])}, "incomplete", "insufficient-data")' if f.get("app") else ""
+    return f'NOT in(lower({st}), {_q(allow)}) OR back=0{app}'
 
 
 def _spl(rule: str, f: dict, sensor: str, ctx: dict) -> str:
@@ -289,7 +342,9 @@ def _esql_probe(f: dict, sensor: str) -> str:
     if sensor == "zeek":
         return (f"{f['state']} IN ({_q(sorted(FAILED_STATES))}) OR ({f['state']} IN ({_q(sorted(OPENED_STATES))}) "
                 f"AND back == 0)")
-    return f'{f["state"]} NOT IN ("allow", "allowed") OR back == 0 OR {f["app"]} IN ("incomplete", "insufficient-data")'
+    allow = f.get("allow") or ["allow", "allowed"]
+    app = f' OR {f["app"]} IN ("incomplete", "insufficient-data")' if f.get("app") else ""
+    return f'TO_LOWER({f["state"]}) NOT IN ({_q(allow)}) OR back == 0{app}'
 
 
 def _esql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
@@ -300,7 +355,7 @@ def _esql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
              f"| WHERE CIDR_MATCH({f['dst']}, {_q(ctx['internal'])}) AND NOT CIDR_MATCH({f['src']}, {_q(ctx['internal'])})"]
     if ctx["excluded"]:
         lines.append(f"| WHERE NOT CIDR_MATCH({f['src']}, {_q(e['range'] for e in ctx['excluded'])})")
-    lines.append(f"| EVAL back = COALESCE({f['back']}, 0)")
+    lines.append(f"| EVAL back = COALESCE({f.get('back_expr') or f['back']}, 0)")
     probe = _esql_probe(f, sensor)
     win = [f"| EVAL slot = TO_LONG(@timestamp) / {half_ms}", "| EVAL win = MV_APPEND(slot, slot - 1)", "| MV_EXPAND win"]
     src, dst, dport, proto = f["src"], f["dst"], f["dport"], f["proto"]
@@ -359,7 +414,9 @@ def _kql_col(name: str) -> str:
 def _kql_probe(f: dict, sensor: str) -> str:
     if sensor == "zeek":
         return (f"state in ({_q(sorted(FAILED_STATES))}) or (state in ({_q(sorted(OPENED_STATES))}) and back == 0)")
-    return 'state !in~ ("allow", "allowed") or back == 0 or app in~ ("incomplete", "insufficient-data")'
+    allow = f.get("allow") or ["allow", "allowed"]
+    app = ' or app in~ ("incomplete", "insufficient-data")' if f.get("app") else ""
+    return f'state !in~ ({_q(allow)}) or back == 0{app}'
 
 
 def _kql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
@@ -372,9 +429,14 @@ def _kql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
     lines += [f["source"], f"| where TimeGenerated > ago({look})"]
     if sensor == "paloalto":
         lines.append('| where DeviceVendor == "Palo Alto Networks" and Activity == "TRAFFIC"')
-    ext = (f"| extend src = tostring({_kql_col(f['src'])}), dst = tostring({_kql_col(f['dst'])}), "
-           f"dport = toint({_kql_col(f['dport'])}), proto = tolower(tostring({_kql_col(f['proto'])})), "
-           f"state = tostring({_kql_col(f['state'])}), back = tolong(coalesce({_kql_col(f['back'])}, 0))")
+    if f.get("pre"):
+        lines.append(f["pre"])
+    src = f.get("src_expr") or f"tostring({_kql_col(f['src'])})"
+    proto = f.get("proto_expr") or f"tolower(tostring({_kql_col(f['proto'])}))"
+    back = f.get("back_expr") or f"tolong(coalesce({_kql_col(f['back'])}, 0))"
+    ext = (f"| extend src = {src}, dst = tostring({_kql_col(f['dst'])}), "
+           f"dport = toint({_kql_col(f['dport'])}), proto = {proto}, "
+           f"state = tostring({_kql_col(f['state'])}), back = {back}")
     if f.get("app"):
         ext += f", app = tostring({_kql_col(f['app'])})"
     lines += [ext, "| where ipv4_is_in_any_range(dst, internal) and not(ipv4_is_in_any_range(src, internal))"]
@@ -439,11 +501,12 @@ def _sigma(rule: str, f: dict, sensor: str, ctx: dict) -> str | None:
     name = f"garita_{sensor}_{rule}_probe"
     uid = lambda s: str(uuid.uuid5(uuid.NAMESPACE_URL, "garita/" + s))  # noqa: E731
     logsource = ("    product: zeek\n    service: conn" if sensor == "zeek"
-                 else "    category: firewall\n    product: paloalto")
+                 else f.get("logsource") or "    category: firewall\n    product: paloalto")
     if sensor == "zeek":
         sel = f"        {f['state']}:\n{_yaml_list(sorted(FAILED_STATES), 12)}"
     else:
-        sel = f"        {f['state']}:\n{_yaml_list(['deny', 'drop', 'reset-both', 'reset-client', 'reset-server'], 12)}"
+        deny = f.get("deny") or ["deny", "drop", "reset-both", "reset-client", "reset-server"]
+        sel = f"        {f['state']}:\n{_yaml_list(deny, 12)}"
     extra, cond_extra = "", ""
     if rule == "admin_ports":
         extra = f"    admin:\n        {f['dport']}:\n{_yaml_list(ctx['admin'], 12)}\n"
