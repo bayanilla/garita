@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 import uuid
 
 from .parsers.outcome import FAILED_STATES, OPENED_STATES
@@ -31,7 +32,7 @@ PLATFORMS = [
     {"id": "sigma", "name": "Sigma", "ext": "yml"},
 ]
 SENSOR_NAMES = {"zeek": "Zeek conn", "paloalto": "Palo Alto traffic", "aws_vpc": "AWS VPC flow logs",
-                "azure_flow": "Azure flow logs"}
+                "azure_flow": "Azure flow logs", "generic": "Other logs"}
 CANDIDATES = {"horizontal": [10, 25, 50, 100, 250], "vertical": [10, 20, 50, 100, 500],
               "admin_ports": [3, 5, 8, 10], "service_sweep": [10, 20, 50, 100]}
 ATTACK = {"horizontal": ["T1595.001", "T1046"], "vertical": ["T1595.002", "T1046"],
@@ -205,6 +206,8 @@ def _fields(platform: str, sensor: str, files: list[dict]) -> dict:
                     "pre": '| where SubType == "FlowLog"', "allow": ["a", "allowed"], "time": "TimeGenerated"}
         return {"src": "src_ip", "dst": "dst_ip", "dport": "dst_port", "proto": "protocol", "state": "action",
                 "deny": ["D", "Denied"], "logsource": "    product: azure\n    service: networkwatcher"}
+    if sensor == "generic":
+        return _generic_fields(platform, files)
     if platform == "splunk":
         return {"source": "index=<your_firewall_index> sourcetype=pan:traffic", "src": "src_ip", "dst": "dest_ip",
                 "dport": "dest_port", "proto": "transport", "state": "action", "back": "bytes_in",
@@ -221,7 +224,71 @@ def _fields(platform: str, sensor: str, files: list[dict]) -> dict:
     return {"src": "src_ip", "dst": "dst_ip", "dport": "dst_port", "proto": "protocol", "state": "action"}
 
 
+def _generic_fields(platform: str, files: list[dict]) -> dict:
+    """For logs read by the general reader: the column names found in the file itself."""
+    from .parsers.generic import denied
+    seen = next((x for x in files if x.get("kind") == "generic" and x.get("fields")), {})
+    cols = seen.get("fields") or {}
+
+    def name(k, placeholder):
+        v = cols.get(k)
+        return placeholder if not v or v.startswith("column ") else v
+    actions = seen.get("actions") or []
+    f = {"src": name("src", "<source_ip_field>"), "dst": name("dst", "<destination_ip_field>"),
+         "dport": name("dport", "<destination_port_field>"), "generic": True,
+         "state": name("action", "<action_field>") if "action" in cols else None,
+         "back": name("bytes_in", "<bytes_back_field>") if "bytes_in" in cols else None,
+         "allow": sorted({a.lower() for a in actions if not denied(a)}) or ["allow", "allowed", "accept", "permit"],
+         "deny": sorted({a for a in actions if denied(a)}) or ["deny", "drop", "reject", "block"],
+         "logsource": "    category: firewall"}
+    proto = name("proto", "<protocol_field>") if "proto" in cols else None
+    f["proto"] = proto or "proto"
+    if platform == "splunk":
+        f.update(source="index=<your_index> sourcetype=<your_sourcetype>", time="_time")
+        if not proto:
+            f["proto_expr"] = '"tcp"'
+        if not f["back"]:
+            f["back_expr"] = "0"
+    elif platform == "esql":
+        f.update(source="<your-index-pattern>", time="@timestamp")
+        if not proto:
+            f["pre"] = '| EVAL proto = "tcp"'
+        if not f["back"]:
+            f["back_expr"] = "0"
+    elif platform == "kusto":
+        f.update(source="<YourTable>", time="TimeGenerated")
+        if not proto:
+            f["proto_expr"] = '"tcp"'
+        if not f["back"]:
+            f["back_expr"] = "tolong(0)"
+    return f
+
+
+def _generic_probe(f: dict, state: str, style: str) -> str:
+    """A probe, from whichever of the action and bytes-back columns the log has."""
+    allow = _q(f["allow"])
+    parts = []
+    if f.get("state"):
+        parts.append({"spl": f"NOT in(lower({state}), {allow})", "esql": f"TO_LOWER({state}) NOT IN ({allow})",
+                      "kql": f"state !in~ ({allow})"}[style])
+    if f.get("back"):
+        parts.append({"spl": "back=0", "esql": "back == 0", "kql": "back == 0"}[style])
+    joiner = " or " if style == "kql" else " OR "
+    return joiner.join(parts) or {"spl": "true()", "esql": "true", "kql": "true"}[style]
+
+
 def _check_note(platform: str, sensor: str, f: dict, files: list[dict]) -> str:
+    if sensor == "generic":
+        seen = next((x for x in files if x.get("kind") == "generic" and x.get("fields")), {})
+        got = seen.get("fields") or {}
+        if any(v.startswith("column ") for v in got.values()):
+            return ("This log has no column names, so the query has placeholders in angle brackets. Put in the "
+                    "field names your SIEM gives this log. Set the index, sourcetype or table too.")
+        used = ", ".join(str(got[k]) for k in ("src", "dst", "dport", "action", "bytes_in") if got.get(k))
+        missing = [n for k, n in (("action", "an action"), ("bytes_in", "a bytes-back")) if k not in got]
+        tail = (" The log has no " + " or ".join(missing) + " column, so the probe test is looser." if missing else "")
+        return (f"Field names are the ones in your file ({used}); a SIEM may rename them when it parses this log. "
+                f"Set the index, sourcetype or table.{tail}")
     if sensor == "zeek" and f.get("from_files"):
         where = {"splunk": "Set your index and sourcetype.", "kusto": "Set your table name; Sentinel custom "
                  "tables often add a suffix such as _s or _d to each column.", "sigma": ""}[platform]
@@ -271,9 +338,10 @@ def _spl_field(name: str) -> str:
 
 
 def _spl_base(f: dict, sensor: str, internal, excluded, lookback: str) -> list[str]:
+    proto = f.get("proto_expr") if f.get("generic") and f.get("proto_expr") else f"lower({_spl_field(f['proto'])})"
     lines = [f"{f['source']} earliest=-{lookback} latest=now",
              f"| eval src={_spl_field(f['src'])}, dst={_spl_field(f['dst'])}, dport={_spl_field(f['dport'])}, "
-             f"proto=lower({_spl_field(f['proto'])}), back=coalesce({f.get('back_expr') or _spl_field(f['back'])}, 0)"]
+             f"proto={proto}, back=coalesce({f.get('back_expr') or _spl_field(f['back'])}, 0)"]
     ours = " OR ".join(f'cidrmatch("{n}", dst)' for n in internal)
     theirs = " OR ".join(f'cidrmatch("{n}", src)' for n in internal)
     lines.append(f"| where ({ours}) AND NOT ({theirs})")
@@ -286,13 +354,17 @@ def _spl_probe(f: dict, sensor: str) -> str:
     if sensor == "zeek":
         st = _spl_field(f["state"])
         return (f"in({st}, {_q(sorted(FAILED_STATES))}) OR (in({st}, {_q(sorted(OPENED_STATES))}) AND back=0)")
+    if f.get("generic"):
+        return _generic_probe(f, _spl_field(f["state"] or ""), "spl")
     st = _spl_field(f["state"])
     allow = f.get("allow") or ["allow", "allowed"]
     app = f' OR in({_spl_field(f["app"])}, "incomplete", "insufficient-data")' if f.get("app") else ""
     return f'NOT in(lower({st}), {_q(allow)}) OR back=0{app}'
 
 
-def _spl(rule: str, f: dict, sensor: str, ctx: dict) -> str:
+def _spl(rule: str, f: dict, sensor: str, ctx: dict) -> str | None:
+    if rule == "scan_then_connect" and f.get("generic") and not f.get("back"):
+        return None  # nothing in this log says data came back
     w = ctx["tuning"].get(rule, {}).get("window_seconds", 300)
     half = max(1, w // 2)
     base = _spl_base(f, sensor, ctx["internal"], ctx["excluded"], f"{max(15, 3 * w // 60)}m")
@@ -338,16 +410,28 @@ def _spl(rule: str, f: dict, sensor: str, ctx: dict) -> str:
 
 # ---- Elastic ES|QL --------------------------------------------------------------------------
 
+def _esql_col(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z_@][\w.@]*", name) or name.startswith("<") else "`" + name + "`"
+
+
 def _esql_probe(f: dict, sensor: str) -> str:
     if sensor == "zeek":
         return (f"{f['state']} IN ({_q(sorted(FAILED_STATES))}) OR ({f['state']} IN ({_q(sorted(OPENED_STATES))}) "
                 f"AND back == 0)")
+    if f.get("generic"):
+        return _generic_probe(f, _esql_col(f["state"] or ""), "esql")
     allow = f.get("allow") or ["allow", "allowed"]
     app = f' OR {f["app"]} IN ("incomplete", "insufficient-data")' if f.get("app") else ""
     return f'TO_LOWER({f["state"]}) NOT IN ({_q(allow)}) OR back == 0{app}'
 
 
-def _esql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
+def _esql(rule: str, f: dict, sensor: str, ctx: dict) -> str | None:
+    if f.get("generic"):
+        if rule == "scan_then_connect" and not f.get("back"):
+            return None
+        f = {**f, **{k: _esql_col(f[k]) for k in ("src", "dst", "dport", "proto") if f.get(k)}}
+        if f.get("back"):
+            f["back"] = _esql_col(f["back"])
     w = ctx["tuning"].get(rule, {}).get("window_seconds", 300)
     half_ms = max(1, w // 2) * 1000
     look = "24 hours" if rule == "scan_then_connect" else f"{max(15, 3 * w // 60)} minutes"
@@ -355,6 +439,8 @@ def _esql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
              f"| WHERE CIDR_MATCH({f['dst']}, {_q(ctx['internal'])}) AND NOT CIDR_MATCH({f['src']}, {_q(ctx['internal'])})"]
     if ctx["excluded"]:
         lines.append(f"| WHERE NOT CIDR_MATCH({f['src']}, {_q(e['range'] for e in ctx['excluded'])})")
+    if f.get("generic") and f.get("pre"):
+        lines.append(f["pre"])
     lines.append(f"| EVAL back = COALESCE({f.get('back_expr') or f['back']}, 0)")
     probe = _esql_probe(f, sensor)
     win = [f"| EVAL slot = TO_LONG(@timestamp) / {half_ms}", "| EVAL win = MV_APPEND(slot, slot - 1)", "| MV_EXPAND win"]
@@ -414,12 +500,16 @@ def _kql_col(name: str) -> str:
 def _kql_probe(f: dict, sensor: str) -> str:
     if sensor == "zeek":
         return (f"state in ({_q(sorted(FAILED_STATES))}) or (state in ({_q(sorted(OPENED_STATES))}) and back == 0)")
+    if f.get("generic"):
+        return _generic_probe(f, "state", "kql")
     allow = f.get("allow") or ["allow", "allowed"]
     app = ' or app in~ ("incomplete", "insufficient-data")' if f.get("app") else ""
     return f'state !in~ ({_q(allow)}) or back == 0{app}'
 
 
-def _kql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
+def _kql(rule: str, f: dict, sensor: str, ctx: dict) -> str | None:
+    if rule == "scan_then_connect" and f.get("generic") and not f.get("back"):
+        return None
     w = ctx["tuning"].get(rule, {}).get("window_seconds", 300)
     half = max(1, w // 2)
     look = "24h" if rule == "scan_then_connect" else f"{max(15, 3 * w // 60)}m"
@@ -429,14 +519,14 @@ def _kql(rule: str, f: dict, sensor: str, ctx: dict) -> str:
     lines += [f["source"], f"| where TimeGenerated > ago({look})"]
     if sensor == "paloalto":
         lines.append('| where DeviceVendor == "Palo Alto Networks" and Activity == "TRAFFIC"')
-    if f.get("pre"):
+    if f.get("pre") and not f.get("generic"):
         lines.append(f["pre"])
     src = f.get("src_expr") or f"tostring({_kql_col(f['src'])})"
     proto = f.get("proto_expr") or f"tolower(tostring({_kql_col(f['proto'])}))"
     back = f.get("back_expr") or f"tolong(coalesce({_kql_col(f['back'])}, 0))"
     ext = (f"| extend src = {src}, dst = tostring({_kql_col(f['dst'])}), "
            f"dport = toint({_kql_col(f['dport'])}), proto = {proto}, "
-           f"state = tostring({_kql_col(f['state'])}), back = {back}")
+           + (f"state = tostring({_kql_col(f['state'])}), " if f.get("state") else "") + f"back = {back}")
     if f.get("app"):
         ext += f", app = tostring({_kql_col(f['app'])})"
     lines += [ext, "| where ipv4_is_in_any_range(dst, internal) and not(ipv4_is_in_any_range(src, internal))"]
@@ -495,7 +585,7 @@ def _yaml_list(values, indent: int) -> str:
 
 
 def _sigma(rule: str, f: dict, sensor: str, ctx: dict) -> str | None:
-    if rule == "scan_then_connect":
+    if rule == "scan_then_connect" or (f.get("generic") and not f.get("state")):
         return None
     t = ctx["tuning"][rule]
     name = f"garita_{sensor}_{rule}_probe"

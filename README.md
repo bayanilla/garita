@@ -1,7 +1,8 @@
 # Garita
 
 Garita finds outside sources scanning your network, in Zeek `conn.log`, Palo Alto TRAFFIC logs,
-AWS VPC flow logs and Azure flow logs.
+AWS VPC flow logs, Azure flow logs, and any other
+network log that has a time, two addresses and a destination port.
 It runs offline on one machine and never contacts anything on the network. It is named after the
 stone sentry boxes on the walls of Old San Juan.
 
@@ -96,6 +97,25 @@ queries count in fixed, overlapping blocks of time, so counts can differ slightl
 
 A flow log has no connection state, so "failed" means rejected or denied, or a TCP session with
 no reply. Give `--internal-net` your VPC or virtual network range.
+
+## Odd exports and other logs
+
+Exports do not always come out clean, and not every log is one of the four above. Garita still
+reads a file when it can find a time, a source address, a destination address and a destination
+port in it:
+
+- **Palo Alto exports that came out wrong**: title lines above the header, extra columns, the
+  header repeated where files were joined, and rows with a field too many or too few (Garita finds
+  the addresses and lines the row up again).
+- **Any other log**: CSV, tab, semicolon or pipe separated tables, JSON lines, and `key=value`
+  syslog (FortiGate, CEF). Columns are matched by name first (`src_ip`, `Source address`,
+  `srcaddr`, `source.ip`, `c-ip` and many more), then by what the values look like, so a file with
+  no header row still loads.
+
+The report opens with a **How these logs were read** card: which column was used for what, how
+many rows were lined up again, and how many were left out. Check it. The Detections tab writes
+its queries with the column names from the file. If the log has no action column and no bytes-back
+column, every session counts as a probe, and the card says so.
 
 ## Sample data
 

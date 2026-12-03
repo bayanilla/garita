@@ -42,6 +42,39 @@ def sniff(first_lines: list[str]) -> bool:
     return False
 
 
+def readable(path: str) -> bool:
+    """True when the first rows really come out as sessions, so a look-alike goes to the general reader."""
+    from types import SimpleNamespace
+    opt = SimpleNamespace(deny_actions=("deny", "drop", "reset"), skip_subtypes=(), empty_apps=())
+    stats: dict = {}
+    for n, _ in enumerate(read(path, stats, opt), 1):
+        if n >= 50:
+            break
+        if stats.get("skipped", 0) > 500:
+            break
+    got, bad = stats.get("sessions", 0), stats.get("skipped", 0)
+    return got > 0 and bad <= got * 3 + 20
+
+
+def _shift(cells: list[str], index: dict[str, int], width: int) -> int | None:
+    """0 for a normal row. For a row with a field too many or too few, how far its columns moved;
+    None when the addresses cannot be found."""
+    s, d = index.get("source"), index.get("destination")
+    if s is None or d is None:
+        return 0
+
+    def fits(k: int) -> bool:
+        a, b = s + k, d + k
+        return min(a, b) >= 0 and max(a, b) < len(cells) and bool(clean_ip(cells[a])) and bool(clean_ip(cells[b]))
+    if fits(0):
+        return 0
+    extra = len(cells) - width
+    for k in ([extra] if extra else []) + [x for x in (1, -1, 2, -2, 3, -3) if x != extra]:
+        if fits(k):
+            return k
+    return None
+
+
 def read(path: str, stats: dict, opt):
     deny = tuple(a.strip().lower() for a in opt.deny_actions)
     skip = {s.strip().lower() for s in opt.skip_subtypes}
@@ -49,13 +82,14 @@ def read(path: str, stats: dict, opt):
     with open_text(path) as fh:
         reader = csv.reader(fh)
         index: dict[str, int] | None = None
+        width = 0
         for cells in reader:
             if not cells or not any(c.strip() for c in cells):
                 continue
             if index is None:
                 heads = {canon(c): i for i, c in enumerate(cells)}
                 if "sourceaddress" in heads or "sourceip" in heads or "srcip" in heads:
-                    index = {}
+                    index, width = {}, len(cells)
                     for key, names in FIELDS.items():
                         for n in names:
                             if canon(n) in heads:
@@ -64,9 +98,30 @@ def read(path: str, stats: dict, opt):
                                 break
                     continue
             if index:
-                def get(k, cells=cells):
+                shift = _shift(cells, index, width)
+                if shift is None:  # the header again (files joined together), or a row that cannot be read
+                    if "sourceaddress" in {canon(c) for c in cells}:
+                        heads = {canon(c): i for i, c in enumerate(cells)}
+                        index, width = {}, len(cells)
+                        for key, names in FIELDS.items():
+                            for n in names:
+                                if canon(n) in heads:
+                                    index[key] = heads[canon(n)]
+                                    break
+                        continue
+                    stats["skipped"] = stats.get("skipped", 0) + 1
+                    continue
+                if shift:
+                    stats["realigned"] = stats.get("realigned", 0) + 1
+
+                def get(k, cells=cells, shift=shift):
                     i = index.get(k)
-                    return cells[i] if i is not None and i < len(cells) else None
+                    if i is None:
+                        return None
+                    j = i + shift
+                    if shift and k in ("start", "end") and parse_ts(cells[j] if 0 <= j < len(cells) else None) is None:
+                        j = i  # the extra field came after this time column
+                    return cells[j] if 0 <= j < len(cells) else None
                 kind = (get("type") or "TRAFFIC").strip().upper()
             else:
                 try:
